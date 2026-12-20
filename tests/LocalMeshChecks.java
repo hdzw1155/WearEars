@@ -79,6 +79,21 @@ public final class LocalMeshChecks {
         check(parsedEmpty != null && parsedEmpty.state != null && !parsedEmpty.state.connected
                 && "".equals(parsedEmpty.state.deviceName), "STATE empty trailing deviceName");
 
+        DeviceState vendor = new DeviceState();
+        vendor.begin("peer", "Headset", Controls.CAP_NOISE | Controls.CAP_EQUALIZER | Controls.CAP_SPATIAL, 0);
+        vendor.connected = true;
+        vendor.featureSpec(FeatureDescriptor.choice(FeatureId.ANC_LEVEL, Controls.VERIF_UNTESTED, false,
+                new OptionItem(1, "1", "1"), new OptionItem(4, "4", "4"), new OptionItem(7, "7", "7")));
+        vendor.featureValue(FeatureId.ANC_LEVEL, 4);
+        vendor.presets = new SoundPreset[]{new SoundPreset(0, "100 Hz", "100 Hz")};
+        vendor.featureValue(FeatureId.EQUALIZER, 0);
+        vendor.featureSpec(FeatureDescriptor.readOnly(FeatureId.SPATIAL_AUDIO, Controls.VERIF_UNTESTED, false));
+        vendor.featureValue(FeatureId.SPATIAL_AUDIO, 1);
+        LocalMeshProtocol.StateSnapshot restricted = LocalMeshProtocol.StateSnapshot.fromDeviceState(vendor, true);
+        check(restricted.caps == Controls.CAP_NOISE && restricted.ancLevel < 0
+                        && restricted.eqVal < 0 && restricted.spatialVal < 0,
+                "legacy peers must not label vendor controls as standard levels, vivo EQ or writable spatial audio");
+
         // Parked snapshot retains connected=1, parked=1
         ds.enterParked();
         LocalMeshProtocol.StateSnapshot parkedSnap = LocalMeshProtocol.StateSnapshot.fromDeviceState(ds, false);

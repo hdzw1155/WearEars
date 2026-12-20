@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Single-threaded desktop protocol session implementing WireDriver.Port and bridging
- * core/'s RfcommLink + all 9 brand WireDrivers on Windows.
+ * core/'s RfcommLink and brand WireDrivers on Windows.
  */
 public final class DesktopSession {
     public enum ConnectionPhase {
@@ -64,6 +64,7 @@ public final class DesktopSession {
     // Actor-thread owned state
     private WireDriver activeDriver;
     private Link activeLink;
+    private Runnable reopenForSnapshot;
     private ScheduledFuture<?> pollTask;
     private int activeGen;
     private final Runnable connectTimeout = () -> {
@@ -148,6 +149,7 @@ public final class DesktopSession {
         int gen = generation.get();
         postActor(() -> {
             if (isCurrent(gen) && activeDriver.isConnected()) {
+                if (reopenForSnapshot != null) { reopenForSnapshot.run(); return; }
                 activeDriver.queryBattery();
                 activeDriver.queryNoise();
                 if ((activeDriver.caps() & Controls.CAP_SPATIAL) != 0) activeDriver.querySpatial();
@@ -174,12 +176,13 @@ public final class DesktopSession {
         postActor(() -> {
             if (!isCurrent(connection) || phase != ConnectionPhase.CONNECTED || !activeDriver.isConnected()
                     || (activeDriver.caps() & Controls.CAP_NOISE) == 0) return;
-            int mode = action.noiseMode(stateHolder.view().mode);
+            int mode = action.noiseMode(stateHolder.view().mode, activeDriver.caps());
             if (mode >= 0) changeNoiseOnActor(mode);
         });
     }
 
     private void changeNoiseOnActor(int mode) {
+        if (!Controls.canControlNoise(activeDriver.caps(), mode)) return;
         emitTrace("Session", "setNoiseMode(" + mode + ")");
         activeDriver.changeNoise(mode, () -> { });
     }
@@ -214,7 +217,7 @@ public final class DesktopSession {
             }
             emitTrace("Session", "writeFeature(" + id.name() + ", " + value + ")");
             if (id == FeatureId.NOISE_MODE) {
-                activeDriver.changeNoise(value, () -> { });
+                changeNoiseOnActor(value);
             } else {
                 activeDriver.writeFeature(id, value, () -> { });
             }
@@ -275,6 +278,11 @@ public final class DesktopSession {
         activeGen = gen;
         WireDriver driver = brand.module.create();
         activeDriver = driver;
+        if (driver.refreshByReconnecting()) {
+            reopenForSnapshot = () -> {
+                if (generation.compareAndSet(gen, gen + 1)) startSessionOnActor(gen + 1, mac, deviceName, brand, sockets);
+            };
+        }
 
         stateHolder.begin(mac, deviceName, brand.displayName, driver.caps(), driver.potentialCaps(), driver.verifLevel());
         for (FeatureDescriptor spec : driver.featureDescriptors()) {
@@ -354,6 +362,7 @@ public final class DesktopSession {
     }
 
     private void teardownSilentOnActor() {
+        reopenForSnapshot = null;
         cancelAllScheduled();
         if (pollTask != null) {
             pollTask.cancel(false);

@@ -103,9 +103,12 @@ final class SafetyGates {
             if (onConfirm != null) onConfirm.run();
             return;
         }
+        String message = activity.getString(R.string.exp_first_warn_msg);
+        String limit = spec.limit(AppPrefs.LANG_EN.equals(AppPrefs.lang(activity)));
+        if (spec.id == FeatureId.EQUALIZER && !limit.isEmpty()) message += "\n\n" + limit;
         AlertDialog.Builder builder = new AlertDialog.Builder(activity, NeoStyle.dialogTheme(activity))
                 .setTitle(R.string.exp_first_warn_title)
-                .setMessage(R.string.exp_first_warn_msg)
+                .setMessage(message)
                 .setPositiveButton(R.string.dialog_ok, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface dialog, int which) {
                         if (!validSession(activity, state, session)) return;

@@ -18,6 +18,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -101,6 +102,10 @@ final class WearEarsSpatialEffect {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Set<StatusListener> listeners = new CopyOnWriteArraySet<>();
     private final LinkedHashMap<Integer, String> openSessions = new LinkedHashMap<>();
+    private final Set<Integer> failedSpatialSessions = new HashSet<>();
+    final LocalEqualizer equalizer;
+    private int eqPreviewSession;
+    private boolean eqAllowed;
 
     private boolean monitorsRegistered;
     private boolean lastEarbudHwSpatialOn;
@@ -156,6 +161,7 @@ final class WearEarsSpatialEffect {
 
     private WearEarsSpatialEffect(Context appContext) {
         this.app = appContext;
+        equalizer = new LocalEqualizer(appContext);
     }
 
     static WearEarsSpatialEffect get(Context ctx) {
@@ -192,7 +198,21 @@ final class WearEarsSpatialEffect {
     /** 用户主动拨动开关或切换声场时调用：给予一次即刻探测/挂载机会以立即反馈 ROM 支持状态。 */
     synchronized void syncFromUserAction(Context ctx, boolean earbudHwSpatialOn) {
         userTriggeredAttach = true;
+        failedSpatialSessions.clear();
         sync(ctx, earbudHwSpatialOn);
+    }
+
+    synchronized void syncEqualizer() {
+        sync(app, lastEarbudHwSpatialOn);
+    }
+
+    synchronized boolean earbudSpatialActive() {
+        return lastEarbudHwSpatialOn;
+    }
+
+    synchronized void setEqPreviewSession(int session) {
+        eqPreviewSession = Math.max(0, session);
+        syncEqualizer();
     }
 
     /** 360° 双耳 HRTF 实验室试听期间临时旁路本机 Layer 1 DSP，防止双重空间化叠加。 */
@@ -209,10 +229,20 @@ final class WearEarsSpatialEffect {
         Context c = ctx != null ? ctx : app;
         lastEarbudHwSpatialOn = earbudHwSpatialOn;
 
-        if (!AppPrefs.localSpatialEnabled(c) || labActive) {
+        boolean spatialWanted = AppPrefs.localSpatialEnabled(c) && !labActive && eqPreviewSession == 0;
+        boolean bypassOs = spatialWanted && !earbudHwSpatialOn && SystemSpatializer.isOsSpatializerActive(c);
+        eqAllowed = equalizer.enabled() && AppPrefs.hasDisclaimer(c);
+        if (eqAllowed || (spatialWanted && !earbudHwSpatialOn && !bypassOs)) {
+            registerMonitors();
+            refreshPlaybackStateLocked();
+        } else {
+            unregisterMonitors();
+        }
+        syncEqPlayback();
+
+        if (!spatialWanted) {
             userTriggeredAttach = false;
             cancelIdleTimer();
-            unregisterMonitors();
             releaseEffectsLocked();
             setStatusLocked(Status.IDLE);
             return;
@@ -221,26 +251,21 @@ final class WearEarsSpatialEffect {
         if (earbudHwSpatialOn) {
             userTriggeredAttach = false;
             cancelIdleTimer();
-            unregisterMonitors();
             releaseEffectsLocked();
             setStatusLocked(Status.BYPASSED_HW);
             return;
         }
 
-        if (SystemSpatializer.isOsSpatializerActive(c)) {
+        if (bypassOs) {
             userTriggeredAttach = false;
             cancelIdleTimer();
-            unregisterMonitors();
             releaseEffectsLocked();
             setStatusLocked(Status.BYPASSED_OS);
             return;
         }
 
-        registerMonitors();
-        refreshPlaybackStateLocked();
-
         int scene = AppPrefs.localSpatialScene(c);
-        int activeSessionId = latestExternalSessionIdLocked();
+        int activeSessionId = latestExternalSessionIdLocked(true);
         if (activeSessionId > 0) {
             if (playbackActive) {
                 cancelIdleTimer();
@@ -248,7 +273,7 @@ final class WearEarsSpatialEffect {
                 attachOrUpdateLocked(activeSessionId, scene, false);
                 if (currentStatus == Status.ACTIVE_SESSION) return;
                 // 僵尸或已关闭会话挂载失败：剔除失效 sessionId，允许继续尝试全局回退
-                openSessions.remove(activeSessionId);
+                failedSpatialSessions.add(activeSessionId);
             } else if (userTriggeredAttach) {
                 userTriggeredAttach = false;
                 attachOrUpdateLocked(activeSessionId, scene, false);
@@ -256,7 +281,7 @@ final class WearEarsSpatialEffect {
                     scheduleIdleTimerIfNeeded();
                     return;
                 }
-                openSessions.remove(activeSessionId);
+                failedSpatialSessions.add(activeSessionId);
             } else if (dynamics != null && attachedSessionId == activeSessionId) {
                 attachOrUpdateLocked(activeSessionId, scene, false);
                 scheduleIdleTimerIfNeeded();
@@ -306,7 +331,9 @@ final class WearEarsSpatialEffect {
         userTriggeredAttach = false;
         cancelIdleTimer();
         unregisterMonitors();
-        openSessions.clear();
+        eqPreviewSession = 0;
+        eqAllowed = false;
+        equalizer.sync(0, false);
         releaseEffectsLocked();
         setStatusLocked(Status.IDLE);
     }
@@ -316,10 +343,13 @@ final class WearEarsSpatialEffect {
             @Override
             public void run() {
                 synchronized (WearEarsSpatialEffect.this) {
+                    if (!monitorsRegistered) return;
                     openSessions.remove(sessionId);
+                    failedSpatialSessions.remove(sessionId);
                     while (openSessions.size() >= 16) {
                         Integer oldest = openSessions.keySet().iterator().next();
                         openSessions.remove(oldest);
+                        failedSpatialSessions.remove(oldest);
                     }
                     openSessions.put(sessionId, pkg == null ? "" : pkg);
                     userTriggeredAttach = true;
@@ -334,7 +364,9 @@ final class WearEarsSpatialEffect {
             @Override
             public void run() {
                 synchronized (WearEarsSpatialEffect.this) {
+                    if (!monitorsRegistered) return;
                     openSessions.remove(sessionId);
+                    failedSpatialSessions.remove(sessionId);
                     if (attachedSessionId == sessionId) {
                         releaseEffectsLocked();
                     }
@@ -350,7 +382,9 @@ final class WearEarsSpatialEffect {
             @Override
             public void run() {
                 synchronized (WearEarsSpatialEffect.this) {
+                    if (!monitorsRegistered) return;
                     playbackActive = btMedia;
+                    syncEqPlayback();
                     if (!AppPrefs.localSpatialEnabled(app)) {
                         return;
                     }
@@ -668,6 +702,9 @@ final class WearEarsSpatialEffect {
     private void unregisterMonitors() {
         if (!monitorsRegistered) return;
         monitorsRegistered = false;
+        openSessions.clear();
+        failedSpatialSessions.clear();
+        playbackActive = false;
         try {
             app.unregisterReceiver(sessionReceiver);
         } catch (RuntimeException ignored) {
@@ -755,10 +792,17 @@ final class WearEarsSpatialEffect {
                 || type == AudioDeviceInfo.TYPE_HEARING_AID;
     }
 
-    private int latestExternalSessionIdLocked() {
+    private void syncEqPlayback() {
+        int session = eqPreviewSession;
+        if (session == 0 && playbackActive && !labActive) session = latestExternalSessionIdLocked(false);
+        equalizer.sync(eqAllowed ? session : 0, eqPreviewSession > 0);
+    }
+
+    private int latestExternalSessionIdLocked(boolean spatial) {
         int latest = 0;
         for (Map.Entry<Integer, String> entry : openSessions.entrySet()) {
-            if (entry.getKey() != null && entry.getKey() > 0) {
+            if (entry.getKey() != null && entry.getKey() > 0
+                    && (!spatial || !failedSpatialSessions.contains(entry.getKey()))) {
                 latest = entry.getKey();
             }
         }

@@ -15,7 +15,7 @@ final class GattLink extends BluetoothGattCallback {
         void receive(byte[] data);
         void failed(String message);
     }
-    private enum Phase { CONNECTING, DISCOVERING, SUBSCRIBING, SETTLING, OPEN, CLOSED }
+    private enum Phase { CONNECTING, NEGOTIATING_MTU, DISCOVERING, SUBSCRIBING, SETTLING, OPEN, CLOSED }
     private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private final UUID serviceId, notifyId, writeId;
     private final Handler actor;
@@ -31,7 +31,8 @@ final class GattLink extends BluetoothGattCallback {
     private volatile BluetoothGattCharacteristic inbound;
     private BluetoothGattCharacteristic outbound;
     private BluetoothGattDescriptor subscription;
-    private int writeType;
+    private int writeType, requestedMtu;
+    private final Runnable mtuDeadline = this::startDiscovery;
 
     GattLink(Handler actor, Events events, UUID service, UUID notify, UUID write, long settle, int gap, boolean tail) {
         this.actor = actor; this.events = events;
@@ -50,7 +51,10 @@ final class GattLink extends BluetoothGattCallback {
             public void fail(String reason) { GattLink.this.fail(reason); }
         }, gap, tail);
     }
-    void open(Context app, BluetoothDevice device, long timeout) {
+    void open(Context app, BluetoothDevice device, long timeout) { open(app, device, timeout, 0); }
+    void open(Context app, BluetoothDevice device, long timeout, int mtu) {
+        requestedMtu = mtu;
+        if (mtu > 23) pump.requireAtomicWrites(20);
         gatt = device.connectGatt(app, false, this, BluetoothDevice.TRANSPORT_LE);
         if (gatt == null) { fail("GATT unavailable"); return; }
         actor.postDelayed(deadline, timeout);
@@ -68,10 +72,32 @@ final class GattLink extends BluetoothGattCallback {
                 fail("GATT disconnected (" + status + ")"); return;
             }
             if (phase == Phase.CONNECTING && state == BluetoothProfile.STATE_CONNECTED) {
-                phase = Phase.DISCOVERING;
-                if (!source.discoverServices()) fail("GATT discovery rejected");
+                if (requestedMtu > 23) {
+                    phase = Phase.NEGOTIATING_MTU;
+                    if (source.requestMtu(requestedMtu)) {
+                        actor.postDelayed(mtuDeadline, 1200);
+                        return;
+                    }
+                }
+                startDiscovery();
             }
         });
+    }
+    @Override public void onMtuChanged(BluetoothGatt source, int mtu, int status) {
+        dispatch(source, () -> {
+            if (requestedMtu > 23 && status == BluetoothGatt.GATT_SUCCESS && mtu >= 23) {
+                pump.requireAtomicWrites(mtu - 3);
+            }
+            if (phase == Phase.NEGOTIATING_MTU) startDiscovery();
+        });
+    }
+    private void startDiscovery() {
+        if (phase != Phase.CONNECTING && phase != Phase.NEGOTIATING_MTU) return;
+        actor.removeCallbacks(mtuDeadline);
+        phase = Phase.DISCOVERING;
+        try {
+            if (!gatt.discoverServices()) fail("GATT discovery rejected");
+        } catch (RuntimeException unavailable) { fail("GATT discovery unavailable"); }
     }
     @Override public void onServicesDiscovered(BluetoothGatt source, int status) {
         dispatch(source, () -> {
@@ -156,11 +182,13 @@ final class GattLink extends BluetoothGattCallback {
     @Override public void onCharacteristicWrite(BluetoothGatt source, BluetoothGattCharacteristic c, int status) {
         dispatch(source, () -> { if (c == outbound && phase == Phase.OPEN) pump.acknowledged(status == BluetoothGatt.GATT_SUCCESS); });
     }
+    int maxAtomicWrite() { return pump.maxAtomicWrite(); }
     void send(byte[] data, Runnable flushed) { pump.send(data, flushed); }
     private void fail(String reason) { if (phase != Phase.CLOSED) { close(); events.failed(reason); } }
     void close() {
         if (phase == Phase.CLOSED) return;
         phase = Phase.CLOSED;
+        actor.removeCallbacks(mtuDeadline);
         actor.removeCallbacks(deadline);
         pump.close(); early.clear();
         BluetoothGatt old = gatt; gatt = null;

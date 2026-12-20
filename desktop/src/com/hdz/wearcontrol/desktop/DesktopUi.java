@@ -19,6 +19,7 @@ import javax.swing.Scrollable;
 import javax.swing.UIManager;
 import javax.swing.plaf.basic.BasicComboBoxUI;
 import javax.swing.plaf.basic.BasicScrollBarUI;
+import javax.swing.text.DefaultCaret;
 import javax.swing.text.View;
 import java.awt.BasicStroke;
 import java.awt.Color;
@@ -37,6 +38,7 @@ import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.geom.Path2D;
 import java.awt.geom.RoundRectangle2D;
+import java.util.function.Supplier;
 
 final class DesktopUi {
     final DesktopTheme theme;
@@ -67,6 +69,10 @@ final class DesktopUi {
         UIManager.put("ToolTip.border", BorderFactory.createLineBorder(theme.border));
         UIManager.put("ComboBox.disabledBackground", theme.track);
         UIManager.put("ComboBox.disabledForeground", theme.faint);
+        UIManager.put("ComboBox.background", theme.track);
+        UIManager.put("ComboBox.foreground", theme.text);
+        UIManager.put("ComboBox.selectionBackground", theme.pill);
+        UIManager.put("ComboBox.selectionForeground", theme.onPill);
     }
 
     Stack card(String title) {
@@ -185,12 +191,21 @@ final class DesktopUi {
     }
 
     <T> JComboBox<T> combo(JComboBox<T> combo) {
+        return combo(combo, () -> "");
+    }
+
+    <T> JComboBox<T> combo(JComboBox<T> combo, Supplier<String> emptyLabel) {
         combo.setFont(DesktopTheme.font(Font.PLAIN, 13));
         combo.setBackground(theme.track);
         combo.setForeground(theme.text);
         combo.setBorder(BorderFactory.createLineBorder(theme.border));
         combo.setMaximumRowCount(10);
         combo.setUI(new BasicComboBoxUI() {
+            @Override public Dimension getPreferredSize(JComponent c) {
+                Dimension size = super.getPreferredSize(c);
+                return new Dimension(size.width, Math.max(size.height, 32));
+            }
+
             @Override protected JButton createArrowButton() {
                 Button arrow = new Button("", theme);
                 arrow.setIcon(DesktopIcons.DOWN.icon(13, arrow::ink));
@@ -204,7 +219,8 @@ final class DesktopUi {
                                                                       boolean selected, boolean focus) {
                 JLabel cell = (JLabel) super.getListCellRendererComponent(list, value, index, selected, focus);
                 cell.putClientProperty("html.disable", Boolean.TRUE);
-                cell.setText(value == null ? "" : value.toString());
+                cell.setText(value == null ? emptyLabel.get() : value.toString());
+                cell.setOpaque(true);
                 cell.setBackground(selected && index >= 0 ? theme.pill : theme.track);
                 cell.setForeground(selected && index >= 0 ? theme.onPill : theme.text);
                 cell.setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 6));
@@ -227,6 +243,95 @@ final class DesktopUi {
         Wrap row = new Wrap();
         for (Component item : items) row.add(item);
         return row;
+    }
+
+    Stack deviceHeading() {
+        Stack heading = new Stack(null, 2, 0) {
+            @Override public int heightFor(int width) { return Math.max(50, super.heightFor(width)); }
+
+            @Override protected void paintComponent(Graphics graphics) {
+                super.paintComponent(graphics);
+                Graphics2D g = graphics(graphics);
+                boolean supreme = theme == DesktopTheme.SUPREME;
+                g.setColor(supreme ? theme.pill : theme.track);
+                g.fill(rounded(0, 1, 48, 48, supreme ? 2 : 14));
+                DesktopIcons.HEADPHONES.draw(g, 10, 11, 28, supreme ? theme.onPill : theme.accent);
+                g.dispose();
+            }
+        };
+        heading.setBorder(BorderFactory.createEmptyBorder(0, 61, 0, 0));
+        return heading;
+    }
+
+    static final class DeviceBar extends JPanel implements WidthAware {
+        private final Stack summary;
+        private final Wrap actions;
+
+        DeviceBar(Stack summary, Wrap actions) {
+            super(null);
+            this.summary = summary;
+            this.actions = actions;
+            setOpaque(false);
+            add(summary);
+            add(actions);
+        }
+
+        @Override public void doLayout() { arrange(getWidth(), true); }
+        @Override public int heightFor(int width) { return arrange(width, false); }
+
+        private int arrange(int width, boolean layout) {
+            int buttonWidth = 0;
+            for (Component action : actions.getComponents()) buttonWidth += action.getPreferredSize().width + 6;
+            buttonWidth = Math.max(0, buttonWidth - 6);
+            boolean inline = width >= 590 && width - buttonWidth >= 280;
+            int summaryWidth = inline ? width - buttonWidth - 18 : width;
+            int summaryHeight = summary.heightFor(summaryWidth);
+            int actionWidth = inline ? buttonWidth : width;
+            int actionHeight = actions.heightFor(actionWidth);
+            int height = inline ? Math.max(summaryHeight, actionHeight) : summaryHeight + 9 + actionHeight;
+            if (layout) {
+                summary.setBounds(0, 0, summaryWidth, summaryHeight);
+                actions.setBounds(inline ? width - actionWidth : 0, inline ? (height - actionHeight) / 2 : summaryHeight + 9,
+                        actionWidth, actionHeight);
+            }
+            return height;
+        }
+    }
+
+    /** The same controls keep their state and keyboard focus when the panel width changes. */
+    static final class CardGrid extends JPanel implements WidthAware {
+        private static final int GAP = 12;
+
+        CardGrid(Stack... cards) {
+            super(null);
+            setOpaque(false);
+            for (Stack card : cards) add(card);
+        }
+
+        @Override public void doLayout() { arrange(getWidth(), true); }
+        @Override public int heightFor(int width) { return arrange(width, false); }
+
+        private int arrange(int width, boolean layout) {
+            int y = 0;
+            int i = 0;
+            while (i < getComponentCount()) {
+                Stack first = (Stack) getComponent(i++);
+                boolean pair = width >= 620 && i < getComponentCount();
+                int firstWidth = pair ? (width - GAP) / 2 : width;
+                int rowHeight = first.heightFor(firstWidth);
+                if (layout) first.setBounds(0, y, firstWidth, rowHeight);
+                if (pair) {
+                    Stack second = (Stack) getComponent(i++);
+                    int secondWidth = width - GAP - firstWidth;
+                    int secondHeight = second.heightFor(secondWidth);
+                    if (layout) second.setBounds(firstWidth + GAP, y, secondWidth, secondHeight);
+                    rowHeight = Math.max(rowHeight, secondHeight);
+                }
+                y += rowHeight;
+                if (i < getComponentCount()) y += GAP;
+            }
+            return y;
+        }
     }
 
     JScrollPane scroll(JComponent view) {
@@ -374,6 +479,10 @@ final class DesktopUi {
             setEditable(false);
             setFocusable(false);
             setHighlighter(null);
+            setCaret(new DefaultCaret() {
+                // Read-only status updates must not move the user's viewport.
+                @Override protected void adjustVisibility(Rectangle location) { }
+            });
             setOpaque(false);
             setBorder(null);
             setFont(DesktopTheme.font(Font.PLAIN, 12));

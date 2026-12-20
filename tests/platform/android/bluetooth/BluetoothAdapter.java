@@ -13,6 +13,10 @@ public class BluetoothAdapter {
     public static final int STATE_TURNING_OFF = 13;
 
     public boolean enabled = true;
+    public final java.util.Set<BluetoothDevice> bonded = new java.util.HashSet<>();
+    public java.util.Set<BluetoothDevice> getBondedDevices() { return bonded; }
+    public android.bluetooth.le.BluetoothLeScanner scanner;
+    public android.bluetooth.le.BluetoothLeScanner getBluetoothLeScanner() { return scanner; }
     public int leAudioSupport = BluetoothStatusCodes.FEATURE_NOT_SUPPORTED;
     public final Map<Integer, BluetoothProfile> proxies = new HashMap<>();
     public final Map<Integer, BluetoothProfile.ServiceListener> pendingListeners = new HashMap<>();

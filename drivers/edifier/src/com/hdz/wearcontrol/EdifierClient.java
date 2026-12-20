@@ -287,6 +287,7 @@ public class EdifierClient extends WireDriver {
 
     /** 可选模块的唯一注册入口，匹配规则与协议实现一起增删。 */
     public static final class Module implements com.hdz.wearcontrol.DriverModule {
+        @Override public boolean identifiesService(UUID service) { return SPP_UUID.equals(service); }
         @Override public boolean matches(String name) {
             if (name == null) return false;
             String n = name.toLowerCase(java.util.Locale.ROOT);

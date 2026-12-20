@@ -28,6 +28,8 @@ public class NoiseSegmentedView extends View {
     /** 三段顺序与磁贴一致: 关闭 / 通透 / 降噪 */
     private static final int[] MODES = {
             TwsClient.MODE_OFF, TwsClient.MODE_TRANS, TwsClient.MODE_ANC};
+    private int[] visibleModes = MODES;
+    private int noiseCaps;
 
     /** 槽/滑块/未选中文字, 两套界面用 setPalette 切换 */
     private int colorTrough = 0xFF1E1E21;
@@ -130,12 +132,12 @@ public class NoiseSegmentedView extends View {
         iconPx = ICON_DP * density;
         iconGapPx = ICON_GAP_DP * density;
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
-        icons[0] = context.getResources().getDrawable(R.drawable.ic_off, null);
-        icons[1] = context.getResources().getDrawable(R.drawable.ic_trans, null);
-        icons[2] = context.getResources().getDrawable(R.drawable.ic_anc, null);
-        labels[0] = context.getString(R.string.tile_mode_off);
-        labels[1] = context.getString(R.string.tile_mode_trans);
-        labels[2] = context.getString(R.string.tile_mode_anc);
+        icons[TwsClient.MODE_OFF] = context.getResources().getDrawable(R.drawable.ic_off, null);
+        icons[TwsClient.MODE_TRANS] = context.getResources().getDrawable(R.drawable.ic_trans, null);
+        icons[TwsClient.MODE_ANC] = context.getResources().getDrawable(R.drawable.ic_anc, null);
+        labels[TwsClient.MODE_OFF] = context.getString(R.string.tile_mode_off);
+        labels[TwsClient.MODE_TRANS] = context.getString(R.string.tile_mode_trans);
+        labels[TwsClient.MODE_ANC] = context.getString(R.string.tile_mode_anc);
         paint.setTextSize(textSizePx);
         setClickable(true);
     }
@@ -171,6 +173,18 @@ public class NoiseSegmentedView extends View {
     }
 
     /** 程序化设置档位(不触发回调); mode 传 -1 表示无数据 */
+    void setNoiseCaps(int caps) {
+        int subset = caps & Controls.NOISE_SUBSET_BITS;
+        if (noiseCaps == subset) return;
+        noiseCaps = subset;
+        visibleModes = Controls.visibleNoiseModes(caps, MODES);
+        dragging = tracking = false;
+        stopSpring();
+        pillVelocity = 0;
+        pillCenter = targetCenter();
+        invalidate();
+    }
+
     public void setMode(int newMode, boolean animate) {
         int index = indexOfMode(newMode);
         if (index < 0) {
@@ -217,9 +231,9 @@ public class NoiseSegmentedView extends View {
         Choreographer.getInstance().postFrameCallback(springFrame);
     }
 
-    private static int indexOfMode(int m) {
-        for (int i = 0; i < MODES.length; i++) {
-            if (MODES[i] == m) {
+    private int indexOfMode(int m) {
+        for (int i = 0; i < visibleModes.length; i++) {
+            if (visibleModes[i] == m) {
                 return i;
             }
         }
@@ -227,7 +241,7 @@ public class NoiseSegmentedView extends View {
     }
 
     private float segmentWidth() {
-        return getWidth() / (float) MODES.length;
+        return getWidth() / (float) visibleModes.length;
     }
 
     private float centerOf(int index) {
@@ -245,8 +259,8 @@ public class NoiseSegmentedView extends View {
         if (index < 0) {
             index = 0;
         }
-        if (index >= MODES.length) {
-            index = MODES.length - 1;
+        if (index >= visibleModes.length) {
+            index = visibleModes.length - 1;
         }
         return index;
     }
@@ -313,16 +327,17 @@ public class NoiseSegmentedView extends View {
         }
 
         float segW = segmentWidth();
-        for (int i = 0; i < MODES.length; i++) {
+        for (int i = 0; i < visibleModes.length; i++) {
+            int item = visibleModes[i];
             boolean sel = i == selected;
             int color = sel ? colorSelected : colorIdle;
             paint.setTextSize(textSizePx);
             paint.setColor(color);
-            float labelW = paint.measureText(labels[i]);
+            float labelW = paint.measureText(labels[item]);
             float contentW = iconPx + iconGapPx + labelW;
             float startX = segW * i + (segW - contentW) / 2f;
             float iconTop = (getHeight() - iconPx) / 2f;
-            Drawable icon = icons[i];
+            Drawable icon = icons[item];
             if (icon != null) {
                 icon.setTint(color);
                 icon.setBounds((int) startX, (int) iconTop,
@@ -331,7 +346,7 @@ public class NoiseSegmentedView extends View {
             }
             Paint.FontMetrics fm = paint.getFontMetrics();
             float baseline = getHeight() / 2f - (fm.ascent + fm.descent) / 2f;
-            canvas.drawText(labels[i], startX + iconPx + iconGapPx, baseline, paint);
+            canvas.drawText(labels[item], startX + iconPx + iconGapPx, baseline, paint);
         }
     }
 
@@ -385,7 +400,7 @@ public class NoiseSegmentedView extends View {
                 }
                 if (!tracking && !dragging) return false;
                 int index = indexAt(event.getX());
-                int newMode = MODES[index];
+                int newMode = visibleModes[index];
                 boolean changed = newMode != mode;
                 dragging = false;
                 tracking = false;

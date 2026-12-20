@@ -50,6 +50,15 @@ final class DesktopStrings {
             case "nicehck": return "NiceHCK";
             case "sony": return "Sony";
             case "technics": return "Technics";
+            case "samsung": return "Samsung Galaxy Buds";
+            case "bose": return "Bose";
+            case "soundcore": return "Soundcore";
+            case "soundpeats": return "SoundPEATS";
+            case "qcy": return "QCY";
+            case "earfun": return "EarFun";
+            case "jbl": return "JBL";
+            case "nothing": return "Nothing / CMF";
+            case "tozo": return "TOZO";
             default: return fallback;
         }
     }

@@ -265,16 +265,14 @@ final class EffectsPanel implements MainPanel {
 
         boolean available = spatialAvailable();
         int pendingSpatial = actions.pendingFeature(FeatureId.SPATIAL_AUDIO);
-        boolean spatialOn = available && (pendingSpatial >= 0 ? pendingSpatial != 0
-                : (Boolean.TRUE.equals(state.spatial)
-                        || Integer.valueOf(1).equals(state.featureValue(FeatureId.SPATIAL_AUDIO))
-                        || Integer.valueOf(2).equals(state.featureValue(FeatureId.SPATIAL_AUDIO))));
+        boolean readOnly = spatialSpec != null && spatialSpec.kind == FeatureDescriptor.Kind.READ_ONLY;
+        boolean spatialOn = pendingSpatial >= 0 ? pendingSpatial != 0 : state.hardwareSpatialOn();
 
         if (spatial != null) {
             updating = true;
             spatial.setChecked(spatialOn);
             spatial.setEnabled(available && pendingSpatial < 0);
-            spatial.setStateDescription(available && pendingSpatial < 0
+            spatial.setStateDescription(readOnly ? activity.getString(R.string.spatial_read_only) : available && pendingSpatial < 0
                     ? null : activity.getString(pendingSpatial >= 0
                             ? R.string.spatial_waiting : R.string.spatial_state_unknown));
             updating = false;
@@ -282,6 +280,8 @@ final class EffectsPanel implements MainPanel {
         if (spatialHint != null) {
             if (pendingSpatial >= 0) {
                 spatialHint.setText(R.string.spatial_waiting);
+            } else if (readOnly) {
+                spatialHint.setText(R.string.spatial_read_only);
             } else if (!available) {
                 spatialHint.setText(R.string.spatial_state_unknown);
             } else {
@@ -366,6 +366,9 @@ final class EffectsPanel implements MainPanel {
                 : (confirmedEq != null ? confirmedEq : Integer.MIN_VALUE);
 
         boolean compact = uiStyle == AppPrefs.STYLE_SUPREME;
+        boolean readOnly = eqSpec != null && eqSpec.kind == FeatureDescriptor.Kind.READ_ONLY;
+        View choices = deepxScroller != null ? deepxScroller : deepxRow;
+        if (choices != null) choices.setVisibility(readOnly ? View.GONE : View.VISIBLE);
         eqSelection = MainPanels.renderOptionChips(activity, deepxRow, deepxScroller, options,
                 activeEq, eqEnabled, pendingEq >= 0, uiStyle, english, compact, eqSelection,
                 new MainPanels.OptionSelectListener() {
@@ -389,9 +392,7 @@ final class EffectsPanel implements MainPanel {
     }
 
     private boolean isHardwareSpatialOn(DeviceState cur) {
-        return cur != null && cur.connected
-                && (Boolean.TRUE.equals(cur.spatial)
-                        || Integer.valueOf(1).equals(cur.featureValue(FeatureId.SPATIAL_AUDIO)));
+        return cur != null && cur.hardwareSpatialOn();
     }
 
     private void onLocalSpatialToggled(boolean checked) {

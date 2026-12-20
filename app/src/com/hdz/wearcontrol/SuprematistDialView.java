@@ -90,6 +90,8 @@ public class SuprematistDialView extends View {
 
     private int noiseMode = -1;
     private boolean hasNoiseCap = false;
+    private int noiseCaps;
+    private int[] visibleModes = NOISE_MODES;
     private boolean batteryPanel, noisePanel, volumePanel;
 
     void enablePanel(int capability) {
@@ -313,8 +315,13 @@ public class SuprematistDialView extends View {
         }
     }
 
-    public void setNoiseState(int mode, boolean noiseCap) {
-        if (this.noiseMode != mode || this.hasNoiseCap != noiseCap) {
+    public void setNoiseState(int mode, boolean noiseCap, int caps) {
+        int subset = caps & Controls.NOISE_SUBSET_BITS;
+        if (this.noiseMode != mode || this.hasNoiseCap != noiseCap || noiseCaps != subset) {
+            if (noiseCaps != subset) {
+                noiseCaps = subset;
+                visibleModes = Controls.visibleNoiseModes(caps, NOISE_MODES);
+            }
             this.noiseMode = mode;
             this.hasNoiseCap = noiseCap;
             invalidate();
@@ -528,11 +535,11 @@ public class SuprematistDialView extends View {
         canvas.drawText(clipped, 0, clipped.length(), sx, oy + 0.358f * d, subTextPaint);
 
         // Optional idle Reconnect skewed CTA tucked cleanly under device line
-        if (idleReconnect && !connected) {
+        if (idleReconnect) {
             float btnTop = oy + 0.372f * d;
             float btnBot = oy + 0.418f * d;
             float btnLeft = sx;
-            float btnRight = sx + 0.215f * d;
+            float btnRight = connected ? Math.min(ancLeft - 0.014f * d, sx + 0.37f * d) : sx + 0.215f * d;
             reconnectRect.set(btnLeft, btnTop, btnRight, btnBot);
 
             boolean pressed = (pressedTarget == HIT_RECONNECT);
@@ -542,9 +549,14 @@ public class SuprematistDialView extends View {
 
             textPaint.setColor(COL_WHITE);
             textPaint.setTextAlign(Paint.Align.CENTER);
+            String label = connected ? getResources().getString(R.string.cta_retry_vendor)
+                    : useEnglish ? "Reconnect" : "点击重连";
             textPaint.setTextSize(0.032f * d);
+            float available = btnRight - btnLeft - 0.022f * d;
+            if (connected && available > 0 && textPaint.measureText(label) > available)
+                textPaint.setTextSize(textPaint.getTextSize() * available / textPaint.measureText(label));
             Paint.FontMetrics fm = textPaint.getFontMetrics();
-            canvas.drawText(useEnglish ? "Reconnect" : "\u70b9\u51fb\u91cd\u8fde",
+            canvas.drawText(label,
                     (btnLeft + btnRight) * 0.5f,
                     (btnTop + btnBot) * 0.5f - (fm.ascent + fm.descent) * 0.5f, textPaint);
         } else {
@@ -590,11 +602,13 @@ public class SuprematistDialView extends View {
         if (!noisePanel) return;
         float gap = 0.010f * d;
         float totalW = ancRight - ancLeft;
-        float slabW = (totalW - gap * 2f) / 3f;
+        float slabW = (totalW - gap * (visibleModes.length - 1)) / visibleModes.length;
         float iconSz = Math.round(0.052f * d);
 
-        for (int i = 0; i < 3; i++) {
-            float l = ancLeft + i * (slabW + gap);
+        int slot = 0;
+        for (int i = 0; i < NOISE_MODES.length; i++) {
+            if (!Controls.allowsNoise(noiseCaps, NOISE_MODES[i])) continue;
+            float l = ancLeft + slot++ * (slabW + gap);
             float r = l + slabW;
             boolean active = connected && hasNoiseCap && (noiseMode == NOISE_MODES[i]);
             boolean pressed = (pressedTarget == HIT_ANC_0 + i);
@@ -898,9 +912,11 @@ public class SuprematistDialView extends View {
         }
         if (noisePanel && x >= ancLeft - 4f * density && x <= ancRight + 4f * density
                 && y >= ancTop - pad && y <= ancBot + pad) {
-            float slabW = (ancRight - ancLeft) / 3f;
-            int idx = Math.max(0, Math.min(2, (int) ((x - ancLeft) / slabW)));
-            return HIT_ANC_0 + idx;
+            float slabW = (ancRight - ancLeft) / visibleModes.length;
+            int slot = Math.max(0, Math.min(visibleModes.length - 1, (int) ((x - ancLeft) / slabW)));
+            for (int i = 0; i < NOISE_MODES.length; i++) {
+                if (NOISE_MODES[i] == visibleModes[slot]) return HIT_ANC_0 + i;
+            }
         }
         if (volumePanel && volumeGuard.isUnlocked()) {
             if (Math.hypot(x - vMinusCx, y - vBtnCy) <= vBtnR + 8f * density) {

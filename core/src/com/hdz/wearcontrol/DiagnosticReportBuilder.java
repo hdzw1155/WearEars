@@ -127,6 +127,15 @@ public final class DiagnosticReportBuilder {
             case "nicehck": return en ? "NiceHCK" : "原道";
             case "sony": return "Sony";
             case "technics": return "Technics";
+            case "bose": return "Bose";
+            case "soundcore": return "Soundcore";
+            case "soundpeats": return "SoundPEATS";
+            case "qcy": return "QCY";
+            case "earfun": return "EarFun";
+            case "jbl": return "JBL";
+            case "nothing / cmf": return "Nothing / CMF";
+            case "tozo": return "TOZO";
+            case "samsung galaxy buds": return en ? "Samsung Galaxy Buds" : "三星 Galaxy Buds";
             case "system bluetooth": return en ? "System Bluetooth" : "系统蓝牙";
             default: return unknown;
         }

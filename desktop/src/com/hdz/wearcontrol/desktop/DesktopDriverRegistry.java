@@ -13,12 +13,13 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Registry auto-assembling all 9 brand DriverModules from drivers/.
+ * Registry of brand DriverModules from drivers/.
  * Supports automatic matching by Bluetooth device name plus manual brand override fallback.
  */
 public final class DesktopDriverRegistry {
     public static final String BRAND_AUTO = "auto";
 
+    private static final java.util.Set<String> MODEL_SPECIFIC = java.util.Set.of("bose", "samsung", "soundcore", "soundpeats", "qcy", "earfun", "jbl", "nothing", "tozo");
     private final List<BrandModuleEntry> entries;
     private final Map<String, BrandModuleEntry> byKey;
 
@@ -43,12 +44,14 @@ public final class DesktopDriverRegistry {
 
     public BrandModuleEntry matchByName(String deviceName) {
         if (deviceName == null || deviceName.trim().isEmpty()) return null;
+        BrandModuleEntry matched = null;
         for (BrandModuleEntry entry : entries) {
             if (entry.module.matches(deviceName)) {
-                return entry;
+                if (matched != null) return null;
+                matched = entry;
             }
         }
-        return null;
+        return matched;
     }
 
     /**
@@ -58,6 +61,7 @@ public final class DesktopDriverRegistry {
         if (forcedBrandKey != null && !forcedBrandKey.trim().isEmpty()
                 && !BRAND_AUTO.equalsIgnoreCase(forcedBrandKey.trim())) {
             BrandModuleEntry manual = findByKey(forcedBrandKey);
+            if (manual != null && MODEL_SPECIFIC.contains(manual.key) && !manual.module.matches(deviceName)) return null;
             if (manual != null) return manual;
         }
         return matchByName(deviceName);

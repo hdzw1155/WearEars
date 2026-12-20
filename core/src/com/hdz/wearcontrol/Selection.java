@@ -20,20 +20,22 @@ final class Selection {
     final Result result;
     final String address;
     private Selection(Result result, String address) { this.result = result; this.address = address; }
-    static Selection choose(String pin, boolean complete, List<Peer> peers) {
+    static Selection choose(String pin, boolean complete, List<Peer> peers, String routedAddress) {
         boolean pinned = pin != null && !pin.isEmpty();
         String winner = null;
-        int best = -1, ties = 0;
+        int best = -1, ties = 0, eligibleBonded = 0;
         for (Peer peer : peers) {
             if (!peer.bonded || peer.phone) continue;
+            eligibleBonded++;
             if (pinned && pin.equalsIgnoreCase(peer.address)) return new Selection(Result.SELECTED, peer.address);
             if (!peer.active) continue;
+            if (!pinned && peer.address.equalsIgnoreCase(routedAddress)) return new Selection(Result.SELECTED, peer.address);
             int rank = (peer.known ? 2 : 0) + (peer.sink ? 1 : 0);
             if (rank > best) { best = rank; ties = 1; winner = peer.address; }
             else if (rank == best) ties++;
         }
         if (pinned) return new Selection(Result.PIN_UNAVAILABLE, null);
-        if (!complete) return new Selection(Result.INCOMPLETE, null);
+        if (!complete && !(eligibleBonded == 1 && winner != null)) return new Selection(Result.INCOMPLETE, null);
         if (ties > 1) return new Selection(Result.AMBIGUOUS, null);
         return winner == null ? new Selection(Result.NONE, null) : new Selection(Result.SELECTED, winner);
     }

@@ -17,7 +17,7 @@ import java.util.UUID;
 
 /**
  * Package-level facade inside desktop/src/ allowing com.hdz.wearcontrol.desktop to reuse
- * core/'s package-private RfcommLink, DeviceState, WireDriver hooks, and all 9 DriverModules
+ * core/'s package-private RfcommLink, DeviceState, WireDriver hooks, and all DriverModules
  * without modifying any file in core/ or drivers/.
  */
 public final class DesktopCoreBridge {
@@ -102,7 +102,7 @@ public final class DesktopCoreBridge {
         }
     }
 
-    /** Assembles all 9 brand DriverModules directly from drivers/. */
+    /** Assembles the desktop brand modules directly from drivers/. */
     public static BrandModuleEntry[] allBrandModules() {
         return new BrandModuleEntry[] {
                 new BrandModuleEntry("vivo", "vivo / iQOO", new VivoGaiaClient.Module()),
@@ -113,7 +113,16 @@ public final class DesktopCoreBridge {
                 new BrandModuleEntry("rose", "弱水时砂 (Rose Technics)", new RoseLinkClient.Module()),
                 new BrandModuleEntry("nicehck", "原道 (NiceHCK)", new NiceHckClient.Module()),
                 new BrandModuleEntry("sony", "索尼 (Sony)", new SonyClient.Module()),
-                new BrandModuleEntry("technics", "松下 (Technics)", new TechnicsClient.Module())
+                new BrandModuleEntry("technics", "松下 (Technics)", new TechnicsClient.Module()),
+                new BrandModuleEntry("samsung", "三星 (Galaxy Buds)", new SamsungBudsClient.Module()),
+                new BrandModuleEntry("bose", "Bose", new BoseClient.Module()),
+                new BrandModuleEntry("soundcore", "声阔 (Soundcore)", new SoundcoreClient.Module()),
+                new BrandModuleEntry("soundpeats", "SoundPEATS", new SoundPeatsClient.Module()),
+                new BrandModuleEntry("qcy", "QCY", new QcyClient.Module()),
+                new BrandModuleEntry("earfun", "EarFun", new EarFunClient.Module()),
+                new BrandModuleEntry("jbl", "JBL", new JblClient.Module()),
+                new BrandModuleEntry("nothing", "Nothing / CMF", new NothingClient.Module()),
+                new BrandModuleEntry("tozo", "TOZO", new TozoClient.Module())
         };
     }
 

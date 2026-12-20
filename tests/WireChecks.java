@@ -221,6 +221,29 @@ public final class WireChecks {
         az.receive("055B0300D60C00"); check(az.connections==0,"Technics ACK not readiness");
         az.receive("055B06000A0000026432"); check(az.connections==1 && az.mode==MODE_TRANS,"RACE outside-control report");
     }
+    private static void earFun() {
+        Rig r = new Rig("EarFun Air Pro 4"); r.open();
+        r.last("FF040000000A0309");
+        r.receive("FF030002000A83150002");
+        r.receive("FF030013000A83090053355F32303235303630355F56302E342E39");
+        r.driver.changeNoise(MODE_ANC, null);
+        check(r.frames.size() == 1 && r.connections == 0, "a SoundPEATS firmware response cannot unlock EarFun");
+        r.receive("FF03001B000A83090054573630302D333039315F32303235303931395F76302E342E31");
+        r.receive("FF030002000A83070064");
+        check(r.connections == 1 && r.right == 100 && r.box == 255, "captured right-ear battery");
+        r.receive("FF030002000A8317005A");
+        check(r.box == 90, "captured EarFun case battery");
+        r.receive("FF030002000A83150000");
+        r.readback(1000, "FF040001000A031402", "FF040000000A0315");
+        r.receive("FF030002000A83150000");
+        check(r.mode == MODE_OFF, "old report must not confirm EarFun write");
+        r.clock.tick(1000); r.last("FF040000000A0315");
+        r.receive("FF030002000A83150002");
+        int count = r.frames.size();
+        r.clock.tick(8000);
+        check(r.mode == MODE_TRANS && r.frames.size() == count, "an observed transition stops EarFun readbacks");
+        r.driver.onClose();
+    }
     private static void evidence() {
         for(String name:new String[]{"vivo TWS Air3 Pro","FreeBuds 6i","FreeBuds SE 4 ANC","HONOR Earbuds X9",
                 "Redmi Buds 6","OPPO Enco Air5 Pro","Enco Free4","NiceHCK OriG in","原道原点"}) {
@@ -235,7 +258,7 @@ public final class WireChecks {
         }
     }
     public static void main(String[] args) {
-        vivo(); oppo(); huawei(); nice(); xiaomi(); experimental(); evidence();
+        vivo(); oppo(); huawei(); nice(); xiaomi(); experimental(); earFun(); evidence();
         System.out.println("PASS "+checks+" driver wire checks");
     }
 }

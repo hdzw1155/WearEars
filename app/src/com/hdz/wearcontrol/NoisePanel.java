@@ -141,13 +141,14 @@ final class NoisePanel implements MainPanel {
         if (card != null) card.setVisibility(capability == DeviceState.UNSUPPORTED ? View.GONE : View.VISIBLE);
         int mode = state.connected ? (pendingMode >= 0 ? pendingMode : state.mode) : -1;
         if (segmented != null) {
+            segmented.setNoiseCaps(state.caps);
             segmented.setEnabled(enabled);
             segmented.setAlpha(enabled ? 1f : 0.65f);
             segmented.setMode(mode, true);
             segmented.setContentDescription(activity.getString(capability == DeviceState.UNKNOWN
                     ? R.string.noise_waiting : R.string.noise_title));
         }
-        if (dial != null) dial.setNoiseState(mode, state.connected && capability != DeviceState.UNSUPPORTED);
+        if (dial != null) dial.setNoiseState(mode, state.connected && capability != DeviceState.UNSUPPORTED, state.caps);
 
         FeatureId subId = null;
         if (enabled) {

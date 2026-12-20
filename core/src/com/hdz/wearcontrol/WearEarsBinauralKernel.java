@@ -3,13 +3,13 @@ package com.hdz.wearcontrol;
 /**
  * WearEars Layer 2 proprietary real-time Binaural HRTF DSP engine (pure Java 11, zero dependencies).
  *
- * <p>Signal path (48 kHz, 256-sample internal blocks, zero per-block heap allocations):
+ * <p>Signal path (44.1 or 48 kHz, 256-sample internal blocks, zero per-block heap allocations):
  * <ol>
  *   <li>Woodworth-Schlosberg ITD fractional delay line (64-sample ring buffer + cubic Hermite).</li>
  *   <li>Brown &amp; Duda (1998) spherical-head ILD shadow filter (1-pole/1-zero bilinear per ear).</li>
  *   <li>Parametric Pinna spectral cues (3 RBJ 2nd-order peaking biquads per ear blended by cos(az)).</li>
- *   <li>Out-of-head externalization: 4 binaural early reflections (7, 13, 19, 29 ms) +
- *       4-channel Hadamard Feedback Delay Network (1103, 1487, 1993, 2503 samples) with HF damping.</li>
+ *   <li>Four first-order image-source reflections per speaker, followed by a
+ *       four-channel Hadamard feedback delay network with high-frequency damping.</li>
  *   <li>Safety stage: -3 dB nominal headroom, configurable volume-safety ceiling,
  *       25 ms click-free fade envelope, smooth tanh soft-clipper above 0.85, hard clamp [-0.95, 0.95].</li>
  * </ol>
@@ -46,17 +46,9 @@ public final class WearEarsBinauralKernel {
     private static final float HARD_CLAMP = 0.95f;
     // Allow overdrive while keeping delay interpolation and feedback arithmetic bounded.
     private static final float MAX_INPUT_AMPLITUDE = 32.0f;
-    private static final float FADE_STEP = 1.0f / (0.025f * SAMPLE_RATE); // 25 ms @ 48 kHz = 1200 samples
+    private final float fadeStep;
+    private final int sampleRate;
     private static final float DENORMAL_FLOOR = 1.0e-20f;
-
-    // Early reflection taps at 7, 13, 19, 29 ms @ 48 kHz
-    private static final int ER_BUF_SIZE = 2048;
-    private static final int ER_BUF_MASK = ER_BUF_SIZE - 1;
-    private static final int[] ER_TAPS = {336, 624, 912, 1392};
-    private static final int[] ER_ITD_OFFSET_L = {0, 12, 0, 10};
-    private static final int[] ER_ITD_OFFSET_R = {12, 0, 10, 0};
-    private static final float[] ER_GAIN_L = {0.34f, 0.16f, 0.22f, 0.10f};
-    private static final float[] ER_GAIN_R = {0.18f, 0.28f, 0.12f, 0.17f};
 
     // 4-channel Hadamard FDN mutually prime lengths
     private static final int[] FDN_LENGTHS = {1103, 1487, 1993, 2503};
@@ -69,6 +61,7 @@ public final class WearEarsBinauralKernel {
 
     // User-facing target parameters
     private float targetAzimuthDeg = 0.0f;
+    private float listenerYawDeg;
     private int scene = SCENE_WIDE;
     private int headWidthPct = HEAD_WIDTH_DEFAULT_PCT;
     private int pinnaNotchHz = PINNA_NOTCH_DEFAULT_HZ;
@@ -89,18 +82,14 @@ public final class WearEarsBinauralKernel {
     private final BinauralVoice stereoRightVoice = new BinauralVoice();
 
     // Early reflections state
-    private final float[] erRing = new float[ER_BUF_SIZE];
-    private int erWriteIdx = 0;
+    private final ImageSourceRoom monoRoom;
+    private final ImageSourceRoom leftRoom;
+    private final ImageSourceRoom rightRoom;
     private float erLpL = 0f;
     private float erLpR = 0f;
 
     // 4-channel Hadamard FDN state
-    private final float[][] fdnLines = {
-            new float[FDN_LENGTHS[0]],
-            new float[FDN_LENGTHS[1]],
-            new float[FDN_LENGTHS[2]],
-            new float[FDN_LENGTHS[3]]
-    };
+    private final float[][] fdnLines = new float[4][];
     private final int[] fdnIdx = new int[4];
     private final float[] fdnLp = new float[4];
 
@@ -113,6 +102,20 @@ public final class WearEarsBinauralKernel {
     private double shimmerPhase = 0.0;
 
     public WearEarsBinauralKernel() {
+        this(SAMPLE_RATE);
+    }
+
+    public WearEarsBinauralKernel(int sampleRate) {
+        if (sampleRate != 44100 && sampleRate != SAMPLE_RATE)
+            throw new IllegalArgumentException("Expected 44100 or 48000 Hz");
+        this.sampleRate = sampleRate;
+        fadeStep = 1f / (0.025f * sampleRate);
+        monoRoom = new ImageSourceRoom(sampleRate);
+        leftRoom = new ImageSourceRoom(sampleRate);
+        rightRoom = new ImageSourceRoom(sampleRate);
+        for (int i = 0; i < fdnLines.length; i++) {
+            fdnLines[i] = new float[Math.round(FDN_LENGTHS[i] * (float) sampleRate / SAMPLE_RATE)];
+        }
         reset();
     }
 
@@ -120,8 +123,6 @@ public final class WearEarsBinauralKernel {
      * Clears all delay lines, filter states, and snaps smoothed parameters to current targets.
      */
     public void reset() {
-        clearArray(erRing);
-        erWriteIdx = 0;
         erLpL = 0f;
         erLpR = 0f;
         for (int i = 0; i < 4; i++) {
@@ -139,8 +140,11 @@ public final class WearEarsBinauralKernel {
         float radius = headRadiusMeters();
         monoVoice.reset(targetAzimuthDeg, radius, pinnaNotchHz);
         float spkDeg = speakerAngleDeg(scene);
-        stereoLeftVoice.reset(-spkDeg, radius, pinnaNotchHz);
-        stereoRightVoice.reset(spkDeg, radius, pinnaNotchHz);
+        stereoLeftVoice.reset(targetAzimuthDeg - spkDeg, radius, pinnaNotchHz);
+        stereoRightVoice.reset(targetAzimuthDeg + spkDeg, radius, pinnaNotchHz);
+        monoRoom.reset(targetAzimuthDeg, listenerYawDeg, radius, scene);
+        leftRoom.reset(targetAzimuthDeg - spkDeg, listenerYawDeg, radius, scene);
+        rightRoom.reset(targetAzimuthDeg + spkDeg, listenerYawDeg, radius, scene);
     }
 
     /**
@@ -169,6 +173,11 @@ public final class WearEarsBinauralKernel {
 
     public float getAzimuthDeg() {
         return targetAzimuthDeg;
+    }
+
+    /** Clockwise yaw relative to the fixed room. The source azimuth is already head-relative. */
+    public void setListenerYawDeg(float degrees) {
+        if (Float.isFinite(degrees)) listenerYawDeg = wrap180(degrees);
     }
 
     public void setScene(int scene) {
@@ -271,12 +280,12 @@ public final class WearEarsBinauralKernel {
             return;
         }
         // Warm Cmaj9 chord frequencies: C4, G4, B4, D5
-        final double inc0 = 2.0 * Math.PI * 261.6256 / SAMPLE_RATE;
-        final double inc1 = 2.0 * Math.PI * 391.9954 / SAMPLE_RATE;
-        final double inc2 = 2.0 * Math.PI * 493.8833 / SAMPLE_RATE;
-        final double inc3 = 2.0 * Math.PI * 587.3295 / SAMPLE_RATE;
-        final double pulseInc = 1.65 / SAMPLE_RATE; // ~1.65 Hz rhythmic pulse
-        final double shimmerInc = 2.0 * Math.PI * 0.35 / SAMPLE_RATE;
+        final double inc0 = 2.0 * Math.PI * 261.6256 / sampleRate;
+        final double inc1 = 2.0 * Math.PI * 391.9954 / sampleRate;
+        final double inc2 = 2.0 * Math.PI * 493.8833 / sampleRate;
+        final double inc3 = 2.0 * Math.PI * 587.3295 / sampleRate;
+        final double pulseInc = 1.65 / sampleRate;
+        final double shimmerInc = 2.0 * Math.PI * 0.35 / sampleRate;
 
         for (int i = 0; i < frames; i++) {
             // Smooth percussive-like pulse envelope (fast 12 ms attack, gentle warm decay)
@@ -340,6 +349,7 @@ public final class WearEarsBinauralKernel {
         float radius = headRadiusMeters();
 
         monoVoice.prepareBlock(targetAzimuthDeg, radius, pinnaNotchHz, invN);
+        monoRoom.prepare(targetAzimuthDeg, listenerYawDeg, radius, scene, invN);
 
         float wetStart = curWetMix;
         float wetStep = (SCENE_WET[scene] - wetStart) * invN;
@@ -366,15 +376,16 @@ public final class WearEarsBinauralKernel {
             float ceil = ceilStart + ceilStep * i;
 
             // Externalization: early reflections + 4-ch Hadamard FDN
-            stepExternalization(x, fb, damp, erScale);
+            monoRoom.process(x);
+            stepExternalization(x, fb, damp, erScale, monoRoom.left, monoRoom.right);
 
             float mixL = dryL + wet * extOutL;
             float mixR = dryR + wet * extOutR;
 
             float env = stepFade();
-            float gain = NOMINAL_HEADROOM_GAIN * ceil * env;
-            outL[offset + i] = softLimit(mixL * gain);
-            outR[offset + i] = softLimit(mixR * gain);
+            float gain = Math.min(ceil, targetCeilingGain) * env;
+            outL[offset + i] = softLimit(mixL * NOMINAL_HEADROOM_GAIN) * gain;
+            outR[offset + i] = softLimit(mixR * NOMINAL_HEADROOM_GAIN) * gain;
         }
 
         monoVoice.finishBlock();
@@ -390,8 +401,12 @@ public final class WearEarsBinauralKernel {
         float radius = headRadiusMeters();
         float spkDeg = speakerAngleDeg(scene);
 
-        stereoLeftVoice.prepareBlock(-spkDeg, radius, pinnaNotchHz, invN);
-        stereoRightVoice.prepareBlock(spkDeg, radius, pinnaNotchHz, invN);
+        float leftAzimuth = targetAzimuthDeg - spkDeg;
+        float rightAzimuth = targetAzimuthDeg + spkDeg;
+        stereoLeftVoice.prepareBlock(leftAzimuth, radius, pinnaNotchHz, invN);
+        stereoRightVoice.prepareBlock(rightAzimuth, radius, pinnaNotchHz, invN);
+        leftRoom.prepare(leftAzimuth, listenerYawDeg, radius, scene, invN);
+        rightRoom.prepare(rightAzimuth, listenerYawDeg, radius, scene, invN);
 
         float wetStart = curWetMix;
         float wetStep = (SCENE_WET[scene] - wetStart) * invN;
@@ -422,15 +437,19 @@ public final class WearEarsBinauralKernel {
             float ceil = ceilStart + ceilStep * i;
 
             float monoSum = 0.5f * (xl + xr);
-            stepExternalization(monoSum, fb, damp, erScale);
+            leftRoom.process(xl);
+            rightRoom.process(xr);
+            stepExternalization(monoSum, fb, damp, erScale,
+                    0.70710678f * (leftRoom.left + rightRoom.left),
+                    0.70710678f * (leftRoom.right + rightRoom.right));
 
             float mixL = dryL + wet * extOutL;
             float mixR = dryR + wet * extOutR;
 
             float env = stepFade();
-            float gain = NOMINAL_HEADROOM_GAIN * ceil * env;
-            outL[offset + i] = softLimit(mixL * gain);
-            outR[offset + i] = softLimit(mixR * gain);
+            float gain = Math.min(ceil, targetCeilingGain) * env;
+            outL[offset + i] = softLimit(mixL * NOMINAL_HEADROOM_GAIN) * gain;
+            outR[offset + i] = softLimit(mixR * NOMINAL_HEADROOM_GAIN) * gain;
         }
 
         stereoLeftVoice.finishBlock();
@@ -445,20 +464,8 @@ public final class WearEarsBinauralKernel {
     private float extOutL;
     private float extOutR;
 
-    private void stepExternalization(float monoIn, float fbGain, float dampCoeff, float erScale) {
-        // 1. Write input to early reflection ring buffer
-        erWriteIdx = (erWriteIdx + 1) & ER_BUF_MASK;
-        erRing[erWriteIdx] = monoIn;
-
-        float erRawL = 0f;
-        float erRawR = 0f;
-        for (int t = 0; t < 4; t++) {
-            int tap = ER_TAPS[t];
-            float sL = erRing[(erWriteIdx - tap - ER_ITD_OFFSET_L[t]) & ER_BUF_MASK];
-            float sR = erRing[(erWriteIdx - tap - ER_ITD_OFFSET_R[t]) & ER_BUF_MASK];
-            erRawL += sL * ER_GAIN_L[t];
-            erRawR += sR * ER_GAIN_R[t];
-        }
+    private void stepExternalization(float monoIn, float fbGain, float dampCoeff, float erScale,
+                                     float erRawL, float erRawR) {
         // Gentle HF wall absorption on early reflections (~6.5 kHz)
         erLpL = flushDenormal(erLpL + 0.52f * (erRawL - erLpL));
         erLpR = flushDenormal(erLpR + 0.52f * (erRawR - erLpR));
@@ -494,7 +501,7 @@ public final class WearEarsBinauralKernel {
 
         for (int c = 0; c < 4; c++) {
             int next = fdnIdx[c] + 1;
-            fdnIdx[c] = (next >= FDN_LENGTHS[c]) ? 0 : next;
+            fdnIdx[c] = (next >= fdnLines[c].length) ? 0 : next;
         }
 
         // Decorrelated binaural FDN readout + early reflections
@@ -506,12 +513,12 @@ public final class WearEarsBinauralKernel {
 
     private float stepFade() {
         if (fadeEnv < fadeTarget) {
-            fadeEnv += FADE_STEP;
+            fadeEnv += fadeStep;
             if (fadeEnv > fadeTarget) {
                 fadeEnv = fadeTarget;
             }
         } else if (fadeEnv > fadeTarget) {
-            fadeEnv -= FADE_STEP;
+            fadeEnv -= fadeStep;
             if (fadeEnv < fadeTarget) {
                 fadeEnv = fadeTarget;
             }
@@ -596,7 +603,7 @@ public final class WearEarsBinauralKernel {
      * Single binauralized source voice: 64-sample cubic-Hermite ITD line + L/R Brown-Duda ILD
      * head-shadow filters + L/R 3-band parametric Pinna spectral cue biquads.
      */
-    private static final class BinauralVoice {
+    private final class BinauralVoice {
         private static final int DELAY_SIZE = 64;
         private static final int DELAY_MASK = DELAY_SIZE - 1;
 
@@ -707,7 +714,7 @@ public final class WearEarsBinauralKernel {
             double absTheta = Math.abs(theta);
             double thetaFold = absTheta <= (Math.PI * 0.5) ? absTheta : (Math.PI - absTheta);
             double tauSec = (headRadiusM / SPEED_OF_SOUND) * (thetaFold + Math.sin(thetaFold));
-            float tauSamples = (float) (tauSec * SAMPLE_RATE);
+            float tauSamples = (float) (tauSec * sampleRate);
 
             // Positive azimuth = right side -> Right ear earlier, Left ear delayed
             if (azDeg > 0.0f) {
@@ -775,7 +782,7 @@ public final class WearEarsBinauralKernel {
          * Incidence angle in [0°, 180°] measured from the target ear's ipsilateral axis
          * (0° = directly facing this ear, 90° = front/back, 180° = opposite side of head).
          */
-        private static float earAngleDeg(float azDeg, boolean leftEar) {
+        private float earAngleDeg(float azDeg, boolean leftEar) {
             float earAxis = leftEar ? -90.0f : 90.0f;
             return Math.abs(wrap180(azDeg - earAxis));
         }
@@ -784,7 +791,7 @@ public final class WearEarsBinauralKernel {
     /**
      * Brown &amp; Duda (1998) 1-pole / 1-zero spherical-head shadow filter (bilinear transform).
      */
-    private static final class HeadShadowFilter {
+    private final class HeadShadowFilter {
         private float b0, b1, a1;
         private float tb0, tb1, ta1;
         private float db0, db1, da1;
@@ -828,7 +835,7 @@ public final class WearEarsBinauralKernel {
             double alpha = (1.0 + BROWN_DUDA_ALPHA_MIN * 0.5)
                     + (1.0 - BROWN_DUDA_ALPHA_MIN * 0.5)
                     * Math.cos((earAngleDeg / BROWN_DUDA_THETA_MIN_DEG) * Math.PI);
-            double beta = omega0 / (double) SAMPLE_RATE;
+            double beta = omega0 / (double) sampleRate;
             double invDenom = 1.0 / (1.0 + beta);
             tb0 = (float) ((alpha + beta) * invDenom);
             tb1 = (float) ((beta - alpha) * invDenom);
@@ -839,7 +846,7 @@ public final class WearEarsBinauralKernel {
     /**
      * Direct Form II Transposed RBJ Peaking EQ biquad with per-sample coefficient ramping.
      */
-    private static final class RampedBiquad {
+    private final class RampedBiquad {
         private float b0 = 1.0f, b1, b2, a1, a2;
         private float tb0 = 1.0f, tb1, tb2, ta1, ta2;
         private float db0, db1, db2, da1, da2;
@@ -893,7 +900,7 @@ public final class WearEarsBinauralKernel {
                 return;
             }
             double A = Math.pow(10.0, gainDb / 40.0);
-            double w0 = 2.0 * Math.PI * freqHz / SAMPLE_RATE;
+            double w0 = 2.0 * Math.PI * freqHz / sampleRate;
             double cosW0 = Math.cos(w0);
             double alpha = Math.sin(w0) / (2.0 * q);
             double invA0 = 1.0 / (1.0 + alpha / A);

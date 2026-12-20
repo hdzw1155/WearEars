@@ -614,6 +614,24 @@
                 android:text="@string/settings_volume_show"
                 android:textColor="@color/text_dim"
                 android:textSize="12sp" />
+            <TextView
+                android:id="@+id/settings_eq"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="42dp"
+                android:layout_marginTop="6dp"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="@string/local_eq_title" />
+            <TextView
+                android:id="@+id/settings_lab"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="42dp"
+                android:layout_marginTop="6dp"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="@string/spatial_lab_btn" />
         </LinearLayout>
 
         <LinearLayout

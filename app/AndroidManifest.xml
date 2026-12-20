@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.hdz.wearcontrol">
 
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
@@ -44,6 +45,11 @@
             android:name=".DeveloperSettingsActivity"
             android:exported="false"
             android:label="@string/dev_settings_title" />
+
+        <activity
+            android:name=".LocalEqActivity"
+            android:exported="false"
+            android:label="@string/local_eq_title" />
 
         <activity
             android:name=".SpatialLabActivity"

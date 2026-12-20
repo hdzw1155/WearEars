@@ -1,8 +1,10 @@
 package com.hdz.wearcontrol;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.AssetFileDescriptor;
+import android.net.Uri;
+import android.os.CancellationSignal;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
@@ -20,17 +22,20 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.TextView;
+import android.widget.Toast;
+import java.io.IOException;
+import java.io.InputStream;
 
 /**
  * 360° Spatial Lab &amp; Personal HRTF Calibrator.
  *
- * <p>Streams {@link WearEarsBinauralKernel} directly to a 48 kHz stereo {@link AudioTrack} with
+ * <p>Streams {@link WearEarsBinauralKernel} directly to a 44.1 or 48 kHz stereo {@link AudioTrack} with
  * {@code SPATIALIZATION_BEHAVIOR_NEVER} (API 32+) so OS Spatializer never double-processes our
  * binaural signal. Supports Watch7 rotary crown (15° detents + haptic tick), touch drag on both
  * watch and phone, persistent Head Width &amp; Pinna Notch calibration via {@link AppPrefs}, and
  * {@link VolumeGuard} >70% hearing safety attenuation (-12 dBFS).
  */
-public class SpatialLabActivity extends Activity {
+public class SpatialLabActivity extends AuditionActivity {
 
     private static final String TAG = "SpatialLab";
     private static final float CROWN_STEP_DEG = 15.0f;
@@ -40,6 +45,7 @@ public class SpatialLabActivity extends Activity {
     private static final long VOL_POLL_MS = 250L;
     private static final long MANUAL_FADE_TIMEOUT_NS = 250_000_000L;
     private static final Object AUDIO_OUTPUT_LOCK = new Object();
+    private static final int PICK_WAVE = 41;
 
     private static final int[] SCENE_IDS = {
             R.id.spatial_scene_wide,
@@ -47,6 +53,8 @@ public class SpatialLabActivity extends Activity {
             R.id.spatial_scene_concert,
             R.id.spatial_scene_studio
     };
+
+    public SpatialLabActivity() { super(PICK_WAVE); }
 
     public static Intent intent(Context ctx) {
         return new Intent(ctx, SpatialLabActivity.class);
@@ -62,6 +70,12 @@ public class SpatialLabActivity extends Activity {
     private TextView volBanner;
     private TextView headWidthLabel;
     private TextView pinnaLabel;
+    private LabHeadTracker tracker;
+    private boolean resumeTrackingAfterPicker;
+    private LabHeadTracker.State shownTrackingState;
+    private int lastShownAngle = -1;
+    private volatile float renderAzimuthDeg;
+    private volatile float listenerYawDeg;
 
     // Live DSP parameters shared with audio thread
     private volatile float liveAzimuthDeg = 0.0f;
@@ -73,6 +87,8 @@ public class SpatialLabActivity extends Activity {
     // Playback selection is main-thread owned. Each worker has its own cancellation token.
     private PlaybackSession playback;
     private boolean restartPlayback;
+    private Uri nextFile;
+    private AuditionAudioFocus audioFocus;
 
     // Rotary scroll accumulator for smooth 15° watch crown steps
     private float rotaryAccum = 0.0f;
@@ -80,6 +96,10 @@ public class SpatialLabActivity extends Activity {
     private final Runnable volumePollTask = new Runnable() {
         @Override
         public void run() {
+            if (isPlaybackRequested() && hardwareSpatialActive()) {
+                stopPlayback(true);
+                return;
+            }
             refreshVolumeSafety();
             if (isPlaybackRequested()) {
                 ui.postDelayed(this, VOL_POLL_MS);
@@ -111,7 +131,12 @@ public class SpatialLabActivity extends Activity {
         volBanner = (TextView) findViewById(R.id.spatial_vol_banner);
         headWidthLabel = (TextView) findViewById(R.id.spatial_head_width_label);
         pinnaLabel = (TextView) findViewById(R.id.spatial_pinna_label);
+        tracker = new LabHeadTracker(this, this::refreshTracking);
+        findViewById(R.id.spatial_track).setOnClickListener(v -> tracker.toggle());
+        findViewById(R.id.spatial_recenter).setOnClickListener(v -> tracker.recenter());
         applyUnifiedStyle();
+        audioFocus = new AuditionAudioFocus(this);
+        findViewById(R.id.spatial_lab_file).setOnClickListener(v -> pickWave());
 
         DeviceForm.styleScrollContainer(this, scrollView, indicator);
         if (indicator != null && scrollView != null && DeviceForm.isWatch(this)) {
@@ -226,6 +251,11 @@ public class SpatialLabActivity extends Activity {
         super.onResume();
         if (scrollView != null) scrollView.setActive(true);
         if (indicator != null && DeviceForm.isWatch(this)) indicator.setActive(true);
+        if (tracker != null) {
+            if (resumeTrackingAfterPicker) tracker.toggle();
+            else tracker.refreshAvailability();
+            resumeTrackingAfterPicker = false;
+        }
         refreshVolumeSafety();
     }
 
@@ -235,6 +265,7 @@ public class SpatialLabActivity extends Activity {
         if (scrollView != null) scrollView.setActive(false);
         if (indicator != null && DeviceForm.isWatch(this)) indicator.setActive(false);
         stopPlayback(true);
+        if (tracker != null) tracker.pause();
     }
 
     @Override
@@ -325,7 +356,30 @@ public class SpatialLabActivity extends Activity {
         return playback != null && (!playback.cancelled || restartPlayback);
     }
 
+    private void pickWave() {
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,
+                        new String[]{"audio/*", "application/octet-stream"}).putExtra(Intent.EXTRA_LOCAL_ONLY, true);
+        try {
+            startActivityForResult(pick, PICK_WAVE);
+            resumeTrackingAfterPicker = tracker.state() == LabHeadTracker.State.TRACKING
+                    || tracker.state() == LabHeadTracker.State.WAITING;
+        } catch (android.content.ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.spatial_lab_output_unavailable, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    void playDocument(Uri document) {
+        nextFile = document;
+        startPlayback();
+    }
+
     private void startPlayback() {
+        if (hardwareSpatialActive()) {
+            stopPlayback(true);
+            return;
+        }
         if (playback != null) {
             // Restart after the previous track has been released, even on rapid taps.
             restartPlayback = true;
@@ -334,7 +388,13 @@ public class SpatialLabActivity extends Activity {
             return;
         }
         refreshVolumeSafety();
+        if (!audioFocus.acquire(labAttributes(), () -> stopPlayback(true))) {
+            nextFile = null;
+            Toast.makeText(this, R.string.spatial_lab_output_unavailable, Toast.LENGTH_LONG).show();
+            return;
+        }
         playback = new PlaybackSession();
+        nextFile = null;
         playback.worker.start();
         refreshPlayButton();
         ui.removeCallbacks(volumePollTask);
@@ -344,12 +404,22 @@ public class SpatialLabActivity extends Activity {
     private void stopPlayback(boolean immediate) {
         ui.removeCallbacks(volumePollTask);
         restartPlayback = false;
+        nextFile = null;
         if (playback != null) playback.cancel(immediate);
+        if (immediate && audioFocus != null) audioFocus.release();
         refreshPlayButton();
+    }
+
+    private boolean hardwareSpatialActive() {
+        if (!WearEarsSpatialEffect.get(this).earbudSpatialActive()) return false;
+        Toast.makeText(this, R.string.local_spatial_status_bypass_hw, Toast.LENGTH_LONG).show();
+        return true;
     }
 
     private final class PlaybackSession {
         final Thread worker = new Thread(() -> runPlayback(this), "WearEars-Binaural");
+        final Uri file = nextFile;
+        final CancellationSignal openSignal = new CancellationSignal();
         volatile boolean cancelled;
         private volatile long stopDeadlineNs;
         // Owned exclusively by this session's audio thread.
@@ -360,7 +430,18 @@ public class SpatialLabActivity extends Activity {
                 stopDeadlineNs = System.nanoTime() + (immediate ? 0L : MANUAL_FADE_TIMEOUT_NS);
                 cancelled = true;
             }
-            if (immediate) worker.interrupt();
+            if (immediate) interruptRead();
+            else if (file != null) {
+                // A slow provider may be blocked inside read() and unable to run the fade loop.
+                ui.postDelayed(() -> {
+                    if (worker.isAlive()) interruptRead();
+                }, MANUAL_FADE_TIMEOUT_NS / 1_000_000L);
+            }
+        }
+
+        private void interruptRead() {
+            worker.interrupt();
+            openSignal.cancel();
         }
 
         boolean shouldStopNow() {
@@ -376,7 +457,24 @@ public class SpatialLabActivity extends Activity {
                 WearEarsSpatialEffect effect = WearEarsSpatialEffect.get(this);
                 try {
                     effect.setLabActive(this, true);
-                    runAudioLoop(session);
+                    if (session.file == null) {
+                        runAudioLoop(session, null);
+                    } else {
+                        try (AssetFileDescriptor asset = getContentResolver().openAssetFileDescriptor(
+                                session.file, "r", session.openSignal)) {
+                            if (asset == null) throw new IOException("File provider unavailable");
+                            try (InputStream stream = asset.createInputStream()) {
+                                session.openSignal.setOnCancelListener(() -> {
+                                    try { stream.close(); } catch (IOException ignored) { }
+                                });
+                                try {
+                                    runAudioLoop(session, new PcmWaveSource(stream));
+                                } finally {
+                                    session.openSignal.setOnCancelListener(null);
+                                }
+                            }
+                        }
+                    }
                 } finally {
                     releaseTrack(session.track);
                     session.track = null;
@@ -385,35 +483,33 @@ public class SpatialLabActivity extends Activity {
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-        } catch (RuntimeException error) {
+        } catch (IOException | RuntimeException error) {
             Log.w(TAG, "AudioTrack playback error", error);
+            int message = session.file != null && (error instanceof IOException || error instanceof SecurityException)
+                    ? R.string.spatial_lab_file_error : R.string.spatial_lab_output_unavailable;
+            ui.post(() -> {
+                if (!session.cancelled && !isFinishing() && !isDestroyed())
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+            });
         } finally {
             ui.post(() -> onPlaybackFinished(session));
         }
     }
 
-    private void runAudioLoop(PlaybackSession session) throws InterruptedException {
+    private void runAudioLoop(PlaybackSession session, PcmWaveSource file) throws InterruptedException, IOException {
         try {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
         } catch (RuntimeException ignored) {
         }
 
-        final int sampleRate = WearEarsBinauralKernel.SAMPLE_RATE;
+        final int sampleRate = file == null ? WearEarsBinauralKernel.SAMPLE_RATE : file.sampleRate;
         final int block = WearEarsBinauralKernel.BLOCK_SIZE;
         final int minBuf = AudioTrack.getMinBufferSize(
                 sampleRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
         if (minBuf <= 0) {
-            Log.w(TAG, "AudioTrack minBufferSize invalid: " + minBuf);
-            return;
+            throw new IllegalStateException("AudioTrack minBufferSize invalid: " + minBuf);
         }
         final int bufBytes = Math.max(minBuf, block * 4 * 4);
-
-        AudioAttributes.Builder attrBuilder = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC);
-        if (Build.VERSION.SDK_INT >= 32) {
-            attrBuilder.setSpatializationBehavior(AudioAttributes.SPATIALIZATION_BEHAVIOR_NEVER);
-        }
 
         AudioFormat format = new AudioFormat.Builder()
                 .setSampleRate(sampleRate)
@@ -422,19 +518,19 @@ public class SpatialLabActivity extends Activity {
                 .build();
 
         AudioTrack track = new AudioTrack.Builder()
-                .setAudioAttributes(attrBuilder.build())
+                .setAudioAttributes(labAttributes())
                 .setAudioFormat(format)
                 .setBufferSizeInBytes(bufBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build();
         session.track = track;
         if (track.getState() != AudioTrack.STATE_INITIALIZED) {
-            Log.w(TAG, "AudioTrack failed to initialize");
-            return;
+            throw new IllegalStateException("AudioTrack failed to initialize");
         }
 
-        WearEarsBinauralKernel kernel = new WearEarsBinauralKernel();
-        kernel.setAzimuthDeg(liveAzimuthDeg);
+        WearEarsBinauralKernel kernel = new WearEarsBinauralKernel(sampleRate);
+        kernel.setAzimuthDeg(renderAzimuthDeg);
+        kernel.setListenerYawDeg(listenerYawDeg);
         kernel.setScene(liveScene);
         kernel.setHeadWidthPct(liveHeadWidthPct);
         kernel.setPinnaNotchHz(livePinnaNotchHz);
@@ -444,6 +540,7 @@ public class SpatialLabActivity extends Activity {
         kernel.fadeIn();
 
         float[] mono = new float[block];
+        float[] inputR = new float[block];
         float[] outL = new float[block];
         float[] outR = new float[block];
         short[] pcm = new short[block * 2];
@@ -451,33 +548,55 @@ public class SpatialLabActivity extends Activity {
         if (session.cancelled) return;
         track.play();
         boolean fadingOut = false;
+        long submittedFrames = 0;
         while (!session.shouldStopNow()) {
             if (session.cancelled && !fadingOut) {
                 kernel.fadeOut();
                 fadingOut = true;
             }
 
-            kernel.setAzimuthDeg(liveAzimuthDeg);
+            kernel.setAzimuthDeg(renderAzimuthDeg);
+            kernel.setListenerYawDeg(listenerYawDeg);
             kernel.setScene(liveScene);
             kernel.setHeadWidthPct(liveHeadWidthPct);
             kernel.setPinnaNotchHz(livePinnaNotchHz);
             kernel.setOutputGainCeiling(liveCeilingGain);
-            kernel.fillAuditionSource(mono, block, WearEarsBinauralKernel.AUDITION_CHORD_TEXTURE);
-            kernel.processMono(mono, outL, outR, block);
+            int frames = block;
+            if (file == null) {
+                kernel.fillAuditionSource(mono, block, WearEarsBinauralKernel.AUDITION_CHORD_TEXTURE);
+            } else {
+                frames = file.read(mono, inputR);
+                if (frames == 0) {
+                    // Drain queued PCM before releaseTrack flushes the track at natural EOF.
+                    long timeout = System.nanoTime() + 250_000_000L +
+                            2_000_000_000L * track.getBufferSizeInFrames() / sampleRate;
+                    while (!session.cancelled && Integer.toUnsignedLong(track.getPlaybackHeadPosition()) < submittedFrames
+                            && System.nanoTime() < timeout) Thread.sleep(4);
+                    break;
+                }
+            }
+            if (file != null && file.channels == 2) {
+                kernel.processStereo(mono, inputR, outL, outR, frames);
+            } else {
+                kernel.processMono(mono, outL, outR, frames);
+            }
 
-            for (int i = 0; i < block; i++) {
-                pcm[i * 2] = floatToPcm16(outL[i]);
-                pcm[i * 2 + 1] = floatToPcm16(outR[i]);
+            long untilEnd = file == null ? Long.MAX_VALUE : file.framesLeft() + frames - 1;
+            for (int i = 0; i < frames; i++) {
+                float tailGain = Math.min(1f, (untilEnd - i) / (0.01f * sampleRate));
+                pcm[i * 2] = floatToPcm16(outL[i] * tailGain);
+                pcm[i * 2 + 1] = floatToPcm16(outR[i] * tailGain);
             }
 
             // Non-blocking writes let cancellation reach the owning worker even on a stalled track.
             int offset = 0;
-            while (offset < pcm.length && !session.shouldStopNow()) {
-                int written = track.write(pcm, offset, pcm.length - offset, AudioTrack.WRITE_NON_BLOCKING);
-                if (written < 0) return;
+            while (offset < frames * 2 && !session.shouldStopNow()) {
+                int written = track.write(pcm, offset, frames * 2 - offset, AudioTrack.WRITE_NON_BLOCKING);
+                if (written < 0) throw new IllegalStateException("AudioTrack write failed: " + written);
                 if (written == 0) Thread.sleep(4L);
                 offset += written;
             }
+            submittedFrames += offset / 2;
             if (fadingOut && kernel.isFadedOut()) break;
         }
     }
@@ -496,9 +615,17 @@ public class SpatialLabActivity extends Activity {
         }
     }
 
+    private static AudioAttributes labAttributes() {
+        AudioAttributes.Builder builder = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC);
+        if (Build.VERSION.SDK_INT >= 32) builder.setSpatializationBehavior(AudioAttributes.SPATIALIZATION_BEHAVIOR_NEVER);
+        return builder.build();
+    }
+
     private void onPlaybackFinished(PlaybackSession session) {
         if (playback != session) return;
         playback = null;
+        audioFocus.release();
         ui.removeCallbacks(volumePollTask);
         if (restartPlayback) {
             restartPlayback = false;
@@ -532,11 +659,36 @@ public class SpatialLabActivity extends Activity {
     }
 
     private void updateAzimuthLabel() {
+        renderAzimuthDeg = tracker == null ? liveAzimuthDeg : tracker.relative(liveAzimuthDeg, renderAzimuthDeg);
+        // Estimate the room's yaw from the calibrated forward direction, independently of the source.
+        listenerYawDeg = tracker == null ? 0 : -tracker.relative(0, -listenerYawDeg);
         if (azimuthLabel != null) {
-            int rounded = Math.round(liveAzimuthDeg) % 360;
+            int rounded = Math.round(renderAzimuthDeg) % 360;
             if (rounded < 0) rounded += 360;
+            if (rounded == lastShownAngle) return;
+            lastShownAngle = rounded;
             azimuthLabel.setText(getString(R.string.spatial_lab_azimuth, rounded));
         }
+    }
+
+    private void refreshTracking() {
+        updateAzimuthLabel();
+        LabHeadTracker.State state = tracker.state();
+        if (shownTrackingState == state) return;
+        shownTrackingState = state;
+        int label;
+        switch (state) {
+            case TRACKING: label = R.string.lab_track_on; break;
+            case WAITING: label = R.string.lab_track_wait; break;
+            case LOST: label = R.string.lab_track_lost; break;
+            case UNAVAILABLE: label = R.string.lab_track_none; break;
+            default: label = R.string.lab_track_off;
+        }
+        TextView toggle = findViewById(R.id.spatial_track);
+        toggle.setText(label);
+        NeoStyle.styleChip(toggle, uiStyle, state == LabHeadTracker.State.TRACKING);
+        findViewById(R.id.spatial_recenter).setVisibility(
+                state == LabHeadTracker.State.TRACKING ? View.VISIBLE : View.GONE);
     }
 
     private void applyUnifiedStyle() {
@@ -571,7 +723,7 @@ public class SpatialLabActivity extends Activity {
         if (pinnaLabel != null) pinnaLabel.setTextColor(textDim);
         int[] steppers = {
                 R.id.spatial_head_minus, R.id.spatial_head_plus,
-                R.id.spatial_pinna_minus, R.id.spatial_pinna_plus
+                R.id.spatial_pinna_minus, R.id.spatial_pinna_plus, R.id.spatial_recenter, R.id.spatial_lab_file
         };
         for (int id : steppers) {
             TextView tv = (TextView) findViewById(id);

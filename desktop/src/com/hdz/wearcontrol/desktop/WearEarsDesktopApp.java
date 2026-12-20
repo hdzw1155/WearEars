@@ -56,6 +56,8 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class WearEarsDesktopApp {
     private static final int WIDTH = 410;
     private static final int HEIGHT = 680;
+    private static final int WIDE_WIDTH = 780;
+    private static final int WIDE_HEIGHT = 520;
     private static final int TRACE_LIMIT = 180_000;
     private static final DateTimeFormatter TRACE_TIME = DateTimeFormatter.ofPattern("HH:mm:ss");
 
@@ -103,7 +105,7 @@ public final class WearEarsDesktopApp {
 
     private JComboBox<DeviceChoice> deviceCombo;
     private JComboBox<BrandChoice> brandCombo;
-    private DesktopUi.Button scanButton, connectButton, disconnectButton, pinButton;
+    private DesktopUi.Button scanButton, connectButton, disconnectButton, pinButton, sizeButton;
     private JCheckBox startupBox, pinSetting, startMinimizedSetting;
     private DesktopUi.Note startupStatus;
     private DesktopUi.Note hotkeyStatus, hotkeyList;
@@ -269,71 +271,63 @@ public final class WearEarsDesktopApp {
     private JScrollPane buildMain() {
         DesktopUi.Page page = ui.page();
         DesktopUi.Stack connection = ui.card("");
+        DesktopUi.Stack identity = ui.deviceHeading();
         statusDot = new StatusDot();
         phaseText = ui.label("", 12, true, ui.theme.muted);
-        connection.add(ui.row(statusDot, phaseText));
+        identity.add(ui.row(statusDot, phaseText));
         deviceName = ui.note("");
-        deviceName.setFont(DesktopTheme.font(Font.BOLD, 20));
+        deviceName.setFont(DesktopTheme.font(Font.BOLD, 23));
         deviceName.setForeground(ui.theme.text);
         metadata = ui.note("");
-        connection.add(deviceName);
-        connection.add(metadata);
+        identity.add(deviceName);
+        DesktopUi.Stack summary = ui.stack(8);
+        summary.add(identity);
+        summary.add(metadata);
         quickConnect = ui.button("", true, this::primaryConnectionAction);
-        DesktopUi.Button choose = ui.button(ui.t("切换设备", "Choose device"), false, () -> showView(View.SETTINGS));
-        connection.add(ui.row(quickConnect, choose));
+        DesktopUi.Button choose = ui.button(ui.t("选择设备", "Choose device"), false, this::chooseDevice);
+        connection.add(new DesktopUi.DeviceBar(summary, ui.row(quickConnect, choose)));
         page.add(connection);
 
         DesktopUi.Stack batterySection = ui.stack(6);
         batterySection.add(ui.label(ui.t("电量", "Battery"), 14, true, ui.theme.text));
         battery = new DesktopBatteryPanel(ui);
         batterySection.add(battery);
-        page.add(batterySection);
 
         DesktopUi.Stack controls = ui.card(ui.t("降噪控制", "Noise control"));
         noise = new DesktopNoiseSegmentedBar(ui, session::setNoiseMode);
         controls.add(noise);
-        page.add(controls);
+        DesktopUi.Stack actions = ui.stack(12);
+        actions.add(controls);
+        DesktopUi.Button spatial = ui.button(ui.t("360° 双耳试听实验室", "360° Binaural Lab"), false,
+                () -> showView(View.SPATIAL_LAB));
+        spatial.setIcon(DesktopIcons.WAVE.icon(19, () -> ui.theme.accent));
+        spatial.setIconTextGap(10);
+        spatial.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+        actions.add(spatial);
+        page.add(new DesktopUi.CardGrid(batterySection, actions));
         page.add(features.view(ui));
-
-        DesktopUi.Stack spatial = ui.card(ui.t("360° 双耳试听实验室", "360° Binaural Lab"));
-        spatial.add(ui.button(ui.t("进入试听实验室", "Open binaural lab"), () -> showView(View.SPATIAL_LAB)));
-        page.add(spatial);
         return ui.scroll(page);
     }
 
     private JScrollPane buildSettings() {
         DesktopUi.Page page = ui.page();
-        DesktopUi.Stack appearance = ui.card(ui.t("外观风格", "Appearance"));
-        DesktopUi.Wrap styles = ui.row();
-        for (DesktopTheme theme : DesktopTheme.values()) {
-            styles.add(ui.button(ui.t(theme.zh, theme.en), theme == ui.theme, () -> {
-                if (theme == ui.theme) return;
-                prefs.setUiStyle(theme.key);
-                rebuildAppearance();
-            }));
-        }
-        appearance.add(styles);
-        page.add(appearance);
+        DesktopUi.Stack devices = ui.stack(12);
+        DesktopUi.Stack preferences = ui.stack(12);
+        page.add(new DesktopUi.CardGrid(devices, preferences));
 
-        DesktopUi.Stack language = ui.card(ui.t("语言", "Language"));
-        language.add(ui.row(ui.button("简体中文", !ui.strings.english, () -> setLanguage("zh")),
-                ui.button("English", ui.strings.english, () -> setLanguage("en"))));
-        page.add(language);
-
-        DesktopUi.Stack bluetooth = ui.card(ui.t("蓝牙设备与协议品牌", "Bluetooth device and protocol"));
+        DesktopUi.Stack bluetooth = ui.card(ui.t("设备连接", "Device connection"));
         JLabel deviceLabel = ui.label(ui.t("已配对蓝牙设备", "Paired Bluetooth device"), 12, false, ui.theme.muted);
-        deviceCombo = ui.combo(new JComboBox<>());
+        deviceCombo = ui.combo(new JComboBox<>(), this::emptyDeviceListText);
         deviceLabel.setLabelFor(deviceCombo);
         bluetooth.add(deviceLabel);
         bluetooth.add(deviceCombo);
         scanButton = ui.button(ui.t("刷新列表", "Refresh list"), false, () -> scan(Scan.LIST));
-        bluetooth.add(ui.row(scanButton));
         JLabel brandLabel = ui.label(ui.t("协议品牌", "Protocol brand"), 12, false, ui.theme.muted);
         brandCombo = ui.combo(new JComboBox<>());
         brandLabel.setLabelFor(brandCombo);
         bluetooth.add(brandLabel);
         bluetooth.add(brandCombo);
-        brandCombo.addItem(new BrandChoice(DesktopDriverRegistry.BRAND_AUTO, ui.t("自动识别（9 大品牌）", "Auto-detect (9 brands)")));
+        brandCombo.addItem(new BrandChoice(DesktopDriverRegistry.BRAND_AUTO, ui.t("自动识别", "Auto-detect")));
         for (BrandModuleEntry entry : registry.allBrands()) {
             brandCombo.addItem(new BrandChoice(entry.key, ui.strings.brand(entry.key, entry.displayName)));
         }
@@ -359,8 +353,21 @@ public final class WearEarsDesktopApp {
         });
         connectButton = ui.button(ui.t("连接所选", "Connect selected"), true, this::connectSelected);
         disconnectButton = ui.button(ui.t("断开连接", "Disconnect"), false, this::disconnect);
-        bluetooth.add(ui.row(connectButton, disconnectButton));
-        page.add(bluetooth);
+        bluetooth.add(ui.row(connectButton, scanButton, disconnectButton));
+        devices.add(bluetooth);
+
+        DesktopUi.Stack appearance = ui.card(ui.t("外观风格", "Appearance"));
+        appearance.add(DesktopThemePicker.create(ui, theme -> {
+            if (theme != ui.theme) {
+                prefs.setUiStyle(theme.key);
+                rebuildAppearance();
+            }
+        }));
+        devices.add(appearance);
+        DesktopUi.Stack language = ui.card(ui.t("语言", "Language"));
+        language.add(ui.row(ui.button("简体中文", !ui.strings.english, () -> setLanguage("zh")),
+                ui.button("English", ui.strings.english, () -> setLanguage("en"))));
+        devices.add(language);
 
         DesktopUi.Stack behavior = ui.card(ui.t("托盘与启动", "Tray and startup"));
         JCheckBox auto = ui.check(ui.t("启动时自动连接在线耳机", "Connect to online earbuds at startup"), prefs.autoConnect());
@@ -409,7 +416,7 @@ public final class WearEarsDesktopApp {
         behavior.add(startupBox);
         behavior.add(startupStatus);
         renderStartup();
-        page.add(behavior);
+        preferences.add(behavior);
 
         DesktopUi.Stack shortcuts = ui.card(ui.t("快捷键与提醒", "Shortcuts and alerts"));
         JCheckBox lowBattery = ui.check(ui.t("低电量托盘提醒（20% 及以下）", "Tray alert at 20% battery or below"),
@@ -433,21 +440,22 @@ public final class WearEarsDesktopApp {
         shortcuts.add(hotkeyStatus);
         shortcuts.add(hotkeyList);
         renderHotkeys();
-        page.add(shortcuts);
+        preferences.add(shortcuts);
 
         DesktopUi.Stack dev = ui.card("");
         dev.add(ui.button(ui.t("开发者选项  ›", "Developer options  ›"), () -> showView(View.DEV)));
         dev.add(ui.note(ui.t("局域网多端协同 · 内网防火墙 · 协议调试日志",
                 "Local Mesh · LAN firewall · Protocol trace")));
-        page.add(dev);
+        preferences.add(dev);
 
         DesktopUi.Stack about = ui.card(ui.t("关于 WearEars", "About WearEars"));
-        about.add(ui.note("v0.5.0 (Windows)"));
+        String version = WearEarsDesktopApp.class.getPackage().getImplementationVersion();
+        about.add(ui.note(version == null ? "WearEars (Windows)" : "v" + version + " (Windows)"));
         DesktopUi.Button exit = ui.button(ui.t("完全退出 WearEars", "Exit WearEars"), false, this::shutdown);
         exit.markDanger();
         about.add(ui.row(ui.button(ui.t("查看免责声明", "Read disclaimer"),
                 () -> dialogs.info(disclaimerTitle(), disclaimerText(), JOptionPane.INFORMATION_MESSAGE)), exit));
-        page.add(about);
+        preferences.add(about);
         return ui.scroll(page);
     }
 
@@ -516,6 +524,9 @@ public final class WearEarsDesktopApp {
             actions.add(pinButton);
             actions.add(settings);
         }
+        sizeButton = ui.icon(DesktopIcons.EXPAND, "", this::toggleWidth);
+        updateSizeButton();
+        actions.add(sizeButton);
         actions.add(ui.icon(DesktopIcons.CLOSE, ui.t("收起面板", "Close panel"), this::closePanel));
         header.add(actions, BorderLayout.EAST);
         updatePin();
@@ -537,6 +548,35 @@ public final class WearEarsDesktopApp {
         pinButton.setSelected(prefs.pinned());
         DesktopUi.nameIcon(pinButton, prefs.pinned() ? ui.t("取消固定", "Unpin panel") : ui.t("固定面板", "Pin panel"));
         if (pinSetting != null) pinSetting.setSelected(prefs.pinned());
+    }
+
+    private void updateSizeButton() {
+        boolean wide = prefs.widePanel();
+        sizeButton.setIcon((wide ? DesktopIcons.COLLAPSE : DesktopIcons.EXPAND).icon(17, sizeButton::ink));
+        DesktopUi.nameIcon(sizeButton, wide ? ui.t("切回紧凑面板", "Use compact panel")
+                : ui.t("展开为宽面板", "Expand panel"));
+    }
+
+    private void toggleWidth() {
+        prefs.setWidePanel(!prefs.widePanel());
+        frame.setBounds(DesktopTrayManager.resizedBounds(frame.getBounds(), panelWidth(), panelHeight()));
+        updateSizeButton();
+    }
+
+    private int panelWidth() { return prefs.widePanel() ? WIDE_WIDTH : WIDTH; }
+
+    private int panelHeight() { return prefs.widePanel() ? WIDE_HEIGHT : HEIGHT; }
+
+    private String emptyDeviceListText() {
+        if (scanFailed) return ui.t("读取失败，可刷新重试", "Scan failed. Refresh to retry");
+        if (scanInProgress != null && scanInProgress != Scan.WATCHDOG) return ui.t("正在读取设备…", "Scanning devices…");
+        return scanned ? ui.t("未找到已配对设备", "No paired devices found") : ui.t("等待设备列表", "Waiting for devices");
+    }
+
+    private void chooseDevice() {
+        showView(View.SETTINGS);
+        scrolls.get(View.SETTINGS).getVerticalScrollBar().setValue(0);
+        deviceCombo.requestFocusInWindow();
     }
 
     private void showView(View next) {
@@ -572,7 +612,7 @@ public final class WearEarsDesktopApp {
     private void reveal(Point near) {
         blurHide.stop();
         if (!frame.isVisible()) {
-            frame.setBounds(DesktopTrayManager.panelBounds(near, WIDTH, HEIGHT));
+            frame.setBounds(DesktopTrayManager.panelBounds(near, panelWidth(), panelHeight()));
             frame.setVisible(true);
         }
         frame.setExtendedState(JFrame.NORMAL);
@@ -889,7 +929,9 @@ public final class WearEarsDesktopApp {
         boolean connected = phase == ConnectionPhase.CONNECTED && state.connected;
         boolean linking = phase == ConnectionPhase.CONNECTING;
         phaseText.setText(connected ? ui.t("已连接", "Connected") : linking ? ui.t("连接中…", "Connecting…")
-                : scanning ? ui.t("正在扫描…", "Scanning…") : ui.t("未连接", "Disconnected"));
+                : scanning ? ui.t("正在扫描…", "Scanning…")
+                : selected != null && selected.connected ? ui.t("等待连接耳机控制", "Controls not connected")
+                : ui.t("未连接", "Disconnected"));
         statusDot.setTone(connected ? (ui.theme == DesktopTheme.SUPREME ? new Color(0x158044) : ui.theme.accent)
                 : linking ? ui.theme.warning : ui.theme.faint);
         String name = (connected || linking) && activeRequest != null ? activeRequest.device.name
@@ -913,6 +955,9 @@ public final class WearEarsDesktopApp {
         } else if ((scanned || scanning) && registry.findAutoConnectCandidate(devices, prefs.lastMac()) == null) {
             metadata.setText(ui.t("请先在 Windows 蓝牙设置中连接耳机，再点击刷新或重连。",
                     "Connect the earbuds in Windows Bluetooth settings, then refresh or reconnect."));
+        } else if (selected != null && selected.connected) {
+            metadata.setText(ui.t("Windows 已连上这台设备。点击「连接」打开耳机控制。",
+                    "Windows is connected to this device. Select Connect to open its controls."));
         } else {
             metadata.setText(ui.t("选择耳机后即可一键连接。", "Choose a device to connect."));
         }
@@ -920,11 +965,17 @@ public final class WearEarsDesktopApp {
                 : selected != null ? ui.t("连接", "Connect") : ui.t("查找耳机", "Find Bluetooth devices"));
         quickConnect.setEnabled(!scanning || selected != null || linking || connected);
         scanButton.setEnabled(!scanning);
+        if (deviceCombo.getItemCount() == 0) {
+            deviceCombo.getAccessibleContext().setAccessibleDescription(emptyDeviceListText());
+            deviceCombo.repaint();
+        } else {
+            deviceCombo.getAccessibleContext().setAccessibleDescription(null);
+        }
         connectButton.setEnabled(selected != null && phase == ConnectionPhase.DISCONNECTED);
         disconnectButton.setEnabled(phase != ConnectionPhase.DISCONNECTED);
 
         battery.setState(state);
-        noise.setState(connected ? state.mode : -1, localNoiseAvailable());
+        noise.setState(connected ? state.mode : -1, localNoiseAvailable() ? state.caps : 0);
         features.update(state);
         updateTray();
         pages.revalidate();
@@ -932,7 +983,7 @@ public final class WearEarsDesktopApp {
 
     private void updateTray() {
         if (ui == null) return;
-        tray.update(ui, phase, state, localNoiseAvailable() || mesh.isClientConnected(), prefs.trayIconStyle());
+        tray.update(ui, phase, state, localNoiseAvailable() ? state.caps : mesh.remoteNoiseCaps(), prefs.trayIconStyle());
         List<LowBatteryAlertTracker.Reading> alerts = batteryAlerts.update(state, prefs.lowBatteryAlert() && tray.installed());
         if (!alerts.isEmpty()) {
             boolean single = (state.caps & Controls.CAP_BATTERY_SINGLE) != 0;

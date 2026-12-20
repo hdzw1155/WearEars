@@ -13,17 +13,8 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * 标准协议驱动: 名字认不出的耳机走这条"保底"路.
- *
- * 只做两件不需要私有协议的事:
- *  1. 用系统公开 profile 问一句"耳机现在是不是连着手表"(自己不开 RFCOMM, 不抢系统 HFP SLC);
- *  2. 听系统转发的标准电量广播: HFP 1.7 的 HF indicator(公开广播) + 隐藏的 BATTERY_LEVEL_CHANGED(兜底).
- *
- * 拿不到就显示未知; caps 里没有 CAP_NOISE, 界面和磁贴会自己把降噪按钮藏掉 —— 不假装能切.
- *
- * 为什么不用 BluetoothDevice.getBatteryLevel(): 它存在但标 @SystemApi, android.jar 里没有,
- * 第三方反射大概率被隐藏 API 拦截, 只能 try/catch 当"读个初值"用.
- * 参考: AOSP BluetoothDevice.java 的 getBatteryLevel()/getMetadata(), Android 蓝牙权限文档.
+ * Uses Android's audio profiles and battery broadcasts. For connected dual-mode and LE peers,
+ * a short Battery Service read can supply a value before Android's next broadcast.
  */
 public class StandardClient implements TwsClient {
     private static final String TAG = "StandardClient";
@@ -62,6 +53,15 @@ public class StandardClient implements TwsClient {
     private boolean receiverOn;
     private int disconnectedProfiles, linkRequest;
     private Consumer<Boolean> profileRefresh;
+    private StandardBatteryRead batteryRead;
+    private boolean batteryRequested;
+    private FastPairBatteryRead fastPairRead;
+    private boolean fastPairRequested;
+    private volatile boolean componentBattery;
+    private boolean allowTotalAfterMiss;
+    private int lastTotal = -1;
+    private boolean checkingLink;
+    private int pendingSystemBattery = -1;
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override public void onReceive(Context ctx, Intent intent) {
@@ -96,9 +96,9 @@ public class StandardClient implements TwsClient {
                 } else if (ACTION_HF_IND_VALUE_CHANGED.equals(action)) {
                     int id = intent.getIntExtra(EXTRA_HF_IND_ID, -1);
                     int value = intent.getIntExtra(EXTRA_HF_IND_VALUE, -1);
-                    if (id == 2) deliverBattery(value); // HF indicator id 2 = 电量
+                    if (id == 2) systemBattery(value); // HF indicator id 2 = 电量
                 } else if (ACTION_BATTERY_LEVEL_CHANGED.equals(action)) {
-                    deliverBattery(intent.getIntExtra(EXTRA_BATTERY_LEVEL, -1));
+                    systemBattery(intent.getIntExtra(EXTRA_BATTERY_LEVEL, -1));
                 }
             } catch (RuntimeException e) {
                 Log.w(TAG, "Ignoring malformed Bluetooth broadcast", e);
@@ -167,9 +167,11 @@ public class StandardClient implements TwsClient {
     private void checkCurrentLink() {
         if (closing || app == null || device == null) return;
         final int request = ++linkRequest, sourceSession = session;
+        checkingLink = true;
         profiles.query(app, disconnectedProfiles, new AudioConnections.Callback() {
             @Override public void onResult(List<BluetoothDevice> devices, boolean complete) {
                 if (closing || sourceSession != session || request != linkRequest) return;
+                checkingLink = false;
                 boolean found = false;
                 try {
                     if (devices != null && address != null) {
@@ -181,11 +183,19 @@ public class StandardClient implements TwsClient {
                 } catch (SecurityException revoked) { complete = false; }
                 Consumer<Boolean> completed = profileRefresh;
                 profileRefresh = null;
-                if (found) linkUp();
+                int earlyBattery = pendingSystemBattery;
+                pendingSystemBattery = -1;
+                if (found) {
+                    linkUp();
+                    if (sourceSession != session || closing) return;
+                    if (earlyBattery >= 0) systemBattery(earlyBattery);
+                    if (completed != null) requestBattery(true);
+                }
                 if (completed != null) completed.accept(found);
                 if (closing || found || connected && !complete) return;
                 if (connected) {
                     connected = false;
+                    resetBatteryReads();
                     fireDisconnected("耳机音频已断开");
                 } else {
                     fireError(complete ? "耳机还没连上手表, 请先在系统蓝牙设置里连接" : "无法确认耳机连接状态");
@@ -202,19 +212,56 @@ public class StandardClient implements TwsClient {
 
     private void deliverBattery(int value) {
         if (closing || !connected || value < 0 || value > 100) return;
+        lastTotal = value;
+        if (componentBattery && !allowTotalAfterMiss) return;
+        componentBattery = false;
+        publishBattery(value, 255, 255, 0);
+    }
+
+    private void publishBattery(int left, int right, int box, int charge) {
         Listener[] arr = snapshot();
         for (Listener l : arr) {
             try {
-                l.onBattery(value, 0xFF, 0xFF, 0);
+                l.onBattery(left, right, box, charge);
             } catch (RuntimeException e) {
                 Log.w(TAG, "Battery listener failed", e);
             }
         }
     }
 
+    private void systemBattery(int value) {
+        if (value < 0 || value > 100) return;
+        if (!connected) {
+            if (checkingLink) pendingSystemBattery = value;
+            return;
+        }
+        closeBatteryRead();
+        batteryRequested = true;
+        deliverBattery(value);
+    }
+
+    private void closeBatteryRead() {
+        if (batteryRead != null) batteryRead.close();
+        batteryRead = null;
+    }
+
+    private void resetBatteryReads() {
+        pendingSystemBattery = -1;
+        checkingLink = false;
+        if (fastPairRead != null) fastPairRead.close();
+        fastPairRead = null;
+        fastPairRequested = false;
+        closeBatteryRead();
+        batteryRequested = false;
+        componentBattery = false;
+        allowTotalAfterMiss = false;
+        lastTotal = -1;
+    }
+
     @Override
     public void disconnect() {
         closing = true;
+        resetBatteryReads();
         profileRefresh = null;
         ++session;
         if (receiverOn && app != null) {
@@ -250,7 +297,42 @@ public class StandardClient implements TwsClient {
 
     @Override
     public void queryBattery() {
-        // System battery broadcasts arrive on change. There is no public per-device poll at API 30–34.
+        requestBattery(false);
+    }
+
+    private void requestBattery(boolean manual) {
+        if (closing || !connected || fastPairRead != null) return;
+        if (manual || !fastPairRequested) {
+            fastPairRequested = true;
+            fastPairRead = FastPairBatteryRead.start(device, sample -> {
+                fastPairRead = null;
+                if (closing || !connected) return;
+                if (sample != null && (componentBattery || sample.left <= 100 || sample.right <= 100 || sample.box <= 100)) {
+                    closeBatteryRead();
+                    allowTotalAfterMiss = false;
+                    componentBattery = true;
+                    publishBattery(sample.left, sample.right, sample.box, sample.charge);
+                } else {
+                    allowAggregateAfterMiss();
+                    requestStandardBattery(manual);
+                }
+            });
+            if (fastPairRead != null) return;
+            allowAggregateAfterMiss();
+        }
+        requestStandardBattery(manual);
+    }
+
+    private void allowAggregateAfterMiss() {
+        allowTotalAfterMiss = true;
+        if (lastTotal >= 0 && componentBattery) deliverBattery(lastTotal);
+    }
+
+    private void requestStandardBattery(boolean manual) {
+        if ((componentBattery && !allowTotalAfterMiss) || (!manual && batteryRequested) || (batteryRead != null && batteryRead.busy())) return;
+        batteryRequested = true;
+        batteryRead = new StandardBatteryRead(this::deliverBattery);
+        batteryRead.start(app, device);
     }
 
     @Override
@@ -281,7 +363,7 @@ public class StandardClient implements TwsClient {
 
     @Override
     public int caps() {
-        return CAP_BATTERY_SINGLE;
+        return componentBattery ? CAP_BATTERY : CAP_BATTERY_SINGLE;
     }
 
     @Override

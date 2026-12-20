@@ -11,6 +11,7 @@ final class Transactions {
         int confirmed();
         int mode();
         boolean refreshPublicProfiles(Consumer<Boolean> completed);
+        default boolean refreshByReconnecting() { return false; }
         void read(boolean battery, boolean noise);
         void write(int mode, BooleanSupplier claim, Runnable flushed);
         void reopen();
@@ -39,6 +40,7 @@ final class Transactions {
 
     boolean begin(int mode) {
         if (mode < -1 || mode > 2) return false;
+        if (mode >= 0 && !Controls.allowsNoise(host.confirmed(), mode)) return false;
         Request next = new Request(mode);
         synchronized (this) {
             Request old = active;
@@ -49,7 +51,10 @@ final class Transactions {
         }
         host.changed(mode, true, false);
         next.timer = () -> timeout(next);
-        if (host.live()) connected();
+        if (host.live()) {
+            if (mode < 0 && host.refreshByReconnecting()) host.reopen();
+            else connected();
+        }
         return true;
     }
     void connected() {
@@ -78,6 +83,7 @@ final class Transactions {
             return;
         }
         if ((host.confirmed() & Controls.CAP_NOISE) == 0) return;
+        if (!Controls.allowsNoise(host.confirmed(), r.mode)) { finish(false); return; }
         if (r.mode == reported && (afterSend || r.phase == Phase.WAIT && !r.force)) {
             synchronized (this) { unresolved = -1; }
             finish(true);

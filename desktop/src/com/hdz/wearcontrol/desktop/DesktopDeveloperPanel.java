@@ -347,6 +347,7 @@ final class DesktopDeveloperPanel {
                 onEdt(revision, () -> {
                     remote = state;
                     renderMesh();
+                    onRemoteStateChange.run();
                 });
             }
             @Override public void onClientDisconnected(String reason) {
@@ -393,7 +394,11 @@ final class DesktopDeveloperPanel {
         scan.setText(scanning ? ui.t("停止扫描", "Stop scan") : ui.t("扫描局域网 (UDP 19846)", "Scan LAN (UDP 19846)"));
         connect.setEnabled(!connecting && !authed);
         disconnect.setEnabled(connecting || authed);
-        for (Component action : remoteActions.getComponents()) action.setEnabled(authed);
+        int[] modes = {Controls.MODE_ANC, Controls.MODE_TRANS, Controls.MODE_OFF};
+        for (int i = 0; i < modes.length; i++) {
+            remoteActions.getComponent(i).setEnabled(Controls.canControlNoise(mesh.remoteNoiseCaps(), modes[i]));
+        }
+        remoteActions.getComponent(modes.length).setEnabled(authed);
         String status = ui.t("远程控制未连接", "Remote control disconnected");
         if (connecting) status = ui.t("正在连接主机…", "Connecting to host…");
         else if (authed) {

@@ -17,6 +17,8 @@ import zipfile
 
 DESKTOP_DIR = Path(__file__).resolve().parent
 ROOT = DESKTOP_DIR.parent
+sys.path.insert(0, str(ROOT))
+from build import VERSION_NAME
 OUT_DIR = ROOT / "build" / "desktop"
 JDK = Path(os.environ.get("WEAREARS_JDK", Path.home() / "android-tools" / "jdk-ms")) / "bin"
 WINDIR = Path(os.environ.get("SystemRoot") or os.environ.get("WINDIR") or "")
@@ -81,7 +83,7 @@ def build_jar(bridge_exe=None):
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     jar_out = OUT_DIR / "WearEars-Desktop.jar"
     java_files = collect_java_sources()
-    print(f"[desktop] Compiling {len(java_files)} Java sources (core + 9 drivers + desktop) -> {jar_out.relative_to(ROOT)}")
+    print(f"[desktop] Compiling {len(java_files)} Java sources (core + drivers + desktop) -> {jar_out.relative_to(ROOT)}")
 
     with tempfile.TemporaryDirectory(prefix="wearears-desktop-") as tmp_str:
         tmp = Path(tmp_str)
@@ -104,9 +106,13 @@ def build_jar(bridge_exe=None):
             native_dir = classes / "native"
             native_dir.mkdir(parents=True, exist_ok=True)
             shutil.copy2(bridge_exe, native_dir / "WearEarsBtBridge.exe")
+        license_dir = classes / "META-INF" / "licenses"
+        license_dir.mkdir(parents=True)
+        for name in ("LICENSE", "NOTICE"):
+            shutil.copy2(ROOT / name, license_dir / name)
         manifest = tmp / "MANIFEST.MF"
         manifest.write_text(
-            f"Manifest-Version: 1.0\nMain-Class: {MAIN_CLASS}\n",
+            f"Manifest-Version: 1.0\nMain-Class: {MAIN_CLASS}\nImplementation-Version: {VERSION_NAME}\n",
             encoding="utf-8",
         )
         run_cmd([
@@ -195,7 +201,7 @@ def build_standalone_single_exe(jar_path):
             jpackage,
             "--type", "app-image",
             "--name", "WearEars",
-            "--app-version", "0.5.0",
+            "--app-version", VERSION_NAME,
             "--vendor", "WearEars",
             "--description", "WearEars Multi-Brand TWS Controller for Windows",
             "--input", inp,
@@ -380,11 +386,7 @@ def main():
         exe_path = build_bridge()
         build_jar(exe_path)
     elif args.action == "test":
-        jar_path = OUT_DIR / "WearEars-Desktop.jar"
-        if not jar_path.is_file():
-            exe_path = build_bridge()
-            jar_path = build_jar(exe_path)
-        run_tests(jar_path)
+        run_tests(build_jar(build_bridge()))
     elif args.action == "exe":
         exe_path = build_bridge()
         jar_path = build_jar(exe_path)

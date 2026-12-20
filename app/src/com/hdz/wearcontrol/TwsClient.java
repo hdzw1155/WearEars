@@ -12,6 +12,7 @@ interface TwsClient extends Controls {
     void removeListener(Listener listener);
     void init(Context context);
     default void execute(Runnable action) { action.run(); }
+    default boolean needsBleScan() { return false; }
     default boolean needsDiscoveryPermission() { return false; }
     default void changeNoise(int mode, Runnable flushed) { }
     default boolean privateLink() { return false; }

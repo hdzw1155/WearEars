@@ -241,7 +241,8 @@ final class DeviceFeaturesPanel implements MainPanel {
 
     private String buildScopeNote(DeviceState cur) {
         if ("standard".equals(cur.limitation)) {
-            return activity.getString(R.string.scope_standard_limit);
+            return activity.getString((cur.caps & Controls.CAP_BATTERY) != 0
+                    ? R.string.scope_fast_pair_battery : R.string.scope_standard_limit);
         }
         Set<String> limits = new LinkedHashSet<>();
         boolean partial = !cur.limitation.isEmpty() || ((cur.potentialCaps & ~cur.caps) != 0);

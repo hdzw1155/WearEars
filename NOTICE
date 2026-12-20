@@ -8,6 +8,14 @@ Copyright (c) 2026 hdzw1155
 本项目不收集、不上传任何用户数据。
 
 各品牌协议知识来自社区公开逆向成果与实机测试验证（详见 README 致谢）：
+- Samsung Galaxy Buds 八款设备的协议与测试报文参考 timschneeb/GalaxyBudsClient 的公开规格、解码结果及状态捕获。Java 实现独立编写。参考版本 https://github.com/timschneeb/GalaxyBudsClient/tree/da9da2783f865b97c560e78c5153bc0228c72674
+- QCY H3 与 MeloBuds N65 的蓝牙广播、协议字段与设备回读参考 tsnery/h3-control 和 MatheusFerreiraS/OpenQCY-Desktop-n65。https://github.com/tsnery/h3-control/tree/783baf5e03f68cac3f000f1100ce295dc3f4fdab 和 https://github.com/MatheusFerreiraS/OpenQCY-Desktop-n65/tree/e32e4be9de6599b5a935b69ac0a03c8215f95c50
+- Bose BMAP 型号信息、协议记录与电量样本参考 aaronsb/bosectl（MIT，Copyright (c) 2026 Aaron Bockelie）。https://github.com/aaronsb/bosectl/tree/d712d959030cb283b15459878fdf49427c96b400
+- Soundcore 协议字段、预设数据与型号测试对照来自 Oppzippy/OpenSCQ30 和 kakushindev/kyomei-core 的设备测试记录。https://github.com/Oppzippy/OpenSCQ30/tree/c39574747579d89abe1d28b4d27f92eb1b036393 和 https://github.com/kakushindev/kyomei-core/blob/53a0984a0eb1d920ebc97f5b4c9a73eebf393f7c/Tests/SoundcoreKitTests/OpenSCQ30Fixtures.swift
+- Nothing / CMF 的型号、控制与设备回复格式参考 radiance-project/ear-web。https://github.com/radiance-project/ear-web/tree/108c85457722f10475873f84425964cc0414bd1f
+- SoundPEATS H3 报文和硬件 EQ 试听记录参考 Wasabules/OpenPeats（MIT，Copyright (c) 2026 OpenPeats contributors）。https://github.com/Wasabules/OpenPeats/blob/3d029db5cfc3c5ba86aaf18653fd27cfc94d40af/PROTOCOL.md
+- Bose、Soundcore、Nothing / CMF、JBL、EarFun 和 TOZO 的独立实机记录来自 ncr/omarchy-headphones（MIT，Copyright (c) 2026 Jacek Becela）及设备贡献者，其中 Tour Pro 3 来自 rickthestig、Air Pro 4 来自 UnFik、NC9 Pro 来自 seth-reee。设备回复用于互操作回归，驱动为本项目 Java 实现。https://github.com/ncr/omarchy-headphones/tree/9b569c96aaec7dfc568a15cf550a21307ad1461f/docs/captures
+- 通用 Fast Pair 电量的格式、充电标志及示例取自 Google Fast Pair Message Stream 设备信息规范。https://developers.google.com/nearby/fast-pair/specifications/extensions/deviceinformation
 - vivo / 华为 / 荣耀 / 小米 / OPPO / 原道 / Sony 部分型号已在本项目完成实机测试验证；
 - 小米认证算法移植与公开 36 组逆向真值逐字节对拍一致；
 - OPPO（spizganed/QuickBuds）、漫步者（HyperEars / mEDIFIER / BudsLink）、弱水时砂（IRDecoyFlare/roseselsa-RoseLink-Protocol、OPerepadia/rosebuds）、原道（ZaeXT/NiceHCK_Controller、HELPMEEADICE）、Sony（mos9527/SonyHeadphonesClient）、Technics（TechincsPods）与华为（HuaweiPods GPL-3.0 上游协议文档）均基于公开协议资料独立编写 Java 代码，未复制 GPL/AGPL 上游源代码。

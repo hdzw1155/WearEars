@@ -44,6 +44,7 @@ public final class HuaweiExtChecks {
         final EnumMap<FeatureId, Integer> values = new EnumMap<>(FeatureId.class);
         final EnumMap<FeatureId, String> texts = new EnumMap<>(FeatureId.class);
         int mode = -1;
+        int batL = -1, batR = -1, batB = -1, batC = -1;
         Integer eq;
         Boolean spatial;
 
@@ -113,7 +114,12 @@ public final class HuaweiExtChecks {
         @Override public void onConnected(String deviceName) { }
         @Override public void onDisconnected(String reason) { }
         @Override public void onError(String msg) { }
-        @Override public void onBattery(int l, int r, int b, int c) { }
+        @Override public void onBattery(int l, int r, int b, int c) {
+            this.batL = l;
+            this.batR = r;
+            this.batB = b;
+            this.batC = c;
+        }
         @Override public void onNoiseMode(int mode) { this.mode = mode; }
         @Override public void onSpatial(Boolean state) { this.spatial = state; }
         @Override public void onDeepX(Integer mode) { this.eq = mode; }
@@ -394,12 +400,69 @@ public final class HuaweiExtChecks {
         rPro4.last(huaweiFrame(0x2B, 0x49, hex("01 01 05")));
     }
 
+    private static void smartGlassesSupport() {
+        for (String glassName : new String[]{"HUAWEI Eyewear 2", "HUAWEI Eyewear", "华为智能眼镜", "华为智能眼镜 2", "EYEWEAR II"}) {
+            Rig r = new Rig(glassName);
+            check(r.driver.verifLevel() == VERIF_UNTESTED, "smart glasses stay experimental: " + glassName);
+            check((r.driver.potentialCaps() & CAP_NOISE) == 0, "smart glasses omit CAP_NOISE: " + glassName);
+            check((r.driver.potentialCaps() & CAP_EQUALIZER) == 0, "smart glasses omit FreeBuds EQ: " + glassName);
+
+            r.open();
+            r.clock.tick(250);
+            check(r.hasSent(huaweiFrame(0x01, 0x08, hex("01 00 02 00 03 00"))), "smart glasses query battery: " + glassName);
+            check(r.hasSent(huaweiFrame(0x01, 0x07, hex("03 00 07 00 0F 00"))), "smart glasses query device info: " + glassName);
+            check(r.hasSent(huaweiFrame(0x2B, 0x11, hex("01 00"))), "smart glasses query wear detect: " + glassName);
+            check(r.hasSent(huaweiFrame(0x2B, 0x25, hex("01 00 02 00"))), "smart glasses query live wear: " + glassName);
+            check(r.hasSent(huaweiFrame(0x2B, 0x6C, hex("02 00"))), "smart glasses query low latency: " + glassName);
+            check(r.hasSent(huaweiFrame(0x2B, 0x2F, hex("01 00"))), "smart glasses probe multipoint: " + glassName);
+
+            check(!r.hasSentGroupCmd(0x2B, 0x2A), "smart glasses never query ANC: " + glassName);
+            check(!r.hasSentGroupCmd(0x2B, 0xB4), "smart glasses never probe wind/spatial 2B B4: " + glassName);
+
+            int countBefore = r.frames.size();
+            r.driver.queryNoise();
+            r.driver.changeNoise(MODE_ANC, null);
+            r.driver.queryFeature(FeatureId.NOISE_MODE);
+            r.driver.queryFeature(FeatureId.WIND_REDUCTION);
+            r.driver.queryFeature(FeatureId.SPATIAL_AUDIO);
+            check(r.frames.size() == countBefore, "smart glasses reject ANC/wind/spatial probes");
+        }
+
+        // Dual-temple battery (TLV 02 with case=0) vs overall single battery (TLV 01).
+        Rig ey2 = new Rig("HUAWEI Eyewear 2");
+        ey2.open();
+        ey2.receive(huaweiFrame(0x01, 0x08, hex("02 03 55 50 00 03 03 00 00 00")));
+        check(ey2.batL == 0x55 && ey2.batR == 0x50 && ey2.batB == 0xFF
+                && (ey2.driver.caps() & CAP_BATTERY) != 0
+                && (ey2.driver.caps() & CAP_BATTERY_SINGLE) == 0,
+                "Eyewear 2 dual-temple battery decodes L/R with absent case");
+        ey2.receive(huaweiFrame(0x2B, 0x2F, hex("01 01 01")));
+        check(Integer.valueOf(1).equals(ey2.values.get(FeatureId.MULTIPOINT)), "Eyewear 2 multipoint confirmed");
+        ey2.receive(huaweiFrame(0x2B, 0x25, hex("01 01 01 02 01 01")));
+        check(Integer.valueOf(DeviceState.WEAR_BOTH).equals(ey2.values.get(FeatureId.WEAR_STATUS)),
+                "Eyewear 2 wear status decoded");
+        // Stray ANC frame is ignored without enabling CAP_NOISE, while live-wear TLV 8/9 in 2B 03 still works.
+        ey2.receive(huaweiFrame(0x2B, 0x2A, hex("01 02 00 01")));
+        check((ey2.driver.caps() & CAP_NOISE) == 0 && ey2.mode == -1, "Eyewear 2 ignores ANC state");
+        ey2.receive(huaweiFrame(0x2B, 0x03, hex("08 01 00 09 01 00")));
+        check(Integer.valueOf(DeviceState.WEAR_NONE).equals(ey2.values.get(FeatureId.WEAR_STATUS)),
+                "Eyewear 2 2B 03 live-wear push still updates");
+
+        Rig gm = new Rig("EYEWEAR II");
+        gm.open();
+        gm.receive(huaweiFrame(0x01, 0x08, hex("01 01 4A 03 01 01")));
+        check(gm.batL == 0x4A && gm.batR == 0xFF && gm.batB == 0xFF
+                && (gm.driver.caps() & CAP_BATTERY_SINGLE) != 0,
+                "EYEWEAR II overall TLV 01 enables CAP_BATTERY_SINGLE");
+    }
+
     public static void main(String[] args) {
         ancSubLevelsAndTransBoost();
         windNoiseReduction();
         spatialAudioAndScenes();
         lowLatencyWearAndMultipoint();
         equalizerModels();
+        smartGlassesSupport();
         System.out.println("PASS " + checks + " Huawei extension checks");
     }
 }

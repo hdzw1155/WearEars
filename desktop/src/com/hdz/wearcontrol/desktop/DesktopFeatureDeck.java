@@ -26,7 +26,7 @@ final class DesktopFeatureDeck {
     private final DesktopDialogs dialogs;
     private final Timer latencyTimeout;
     private DesktopUi ui;
-    private DesktopUi.Stack deck;
+    private DesktopUi.CardGrid deck;
     private StateSnapshotView last;
     private boolean latencyPending;
     private int latencyRevision;
@@ -47,7 +47,7 @@ final class DesktopFeatureDeck {
 
     JPanel view(DesktopUi ui) {
         this.ui = ui;
-        deck = ui.stack(11);
+        deck = new DesktopUi.CardGrid();
         last = null;
         return deck;
     }
@@ -81,9 +81,12 @@ final class DesktopFeatureDeck {
         if (state.connected) {
             for (FeatureId id : ORDER) {
                 FeatureDescriptor spec = state.features.get(id);
-                if (spec != null) deck.add(featureCard(state, spec));
-                else if (id == FeatureId.EQUALIZER) addLegacyEqualizer(state);
-                else if (id == FeatureId.SPATIAL_AUDIO) addLegacySpatial(state);
+                DesktopUi.Stack card;
+                if (spec != null) card = featureCard(state, spec);
+                else if (id == FeatureId.EQUALIZER) card = legacyEqualizer(state);
+                else if (id == FeatureId.SPATIAL_AUDIO) card = legacySpatial(state);
+                else continue;
+                if (card != null) deck.add(card);
             }
         }
         deck.revalidate();
@@ -174,8 +177,8 @@ final class DesktopFeatureDeck {
         return true;
     }
 
-    private void addLegacyEqualizer(StateSnapshotView state) {
-        if ((state.caps & (Controls.CAP_EQUALIZER | Controls.CAP_DEEPX)) == 0 || state.presets.length == 0) return;
+    private DesktopUi.Stack legacyEqualizer(StateSnapshotView state) {
+        if ((state.caps & (Controls.CAP_EQUALIZER | Controls.CAP_DEEPX)) == 0 || state.presets.length == 0) return null;
         DesktopUi.Stack card = ui.card(ui.strings.feature(FeatureId.EQUALIZER) + ui.strings.experimental());
         DesktopUi.Wrap choices = ui.row();
         for (SoundPreset preset : state.presets) {
@@ -187,11 +190,11 @@ final class DesktopFeatureDeck {
             }));
         }
         card.add(choices);
-        deck.add(card);
+        return card;
     }
 
-    private void addLegacySpatial(StateSnapshotView state) {
-        if ((state.caps & Controls.CAP_SPATIAL) == 0) return;
+    private DesktopUi.Stack legacySpatial(StateSnapshotView state) {
+        if ((state.caps & Controls.CAP_SPATIAL) == 0) return null;
         DesktopUi.Stack card = ui.card(ui.strings.feature(FeatureId.SPATIAL_AUDIO) + ui.strings.experimental());
         boolean confirmed = Boolean.TRUE.equals(state.spatial);
         JCheckBox spatial = ui.check(ui.t("开启耳机硬件空间音频", "Enable hardware spatial audio"), confirmed);
@@ -202,7 +205,7 @@ final class DesktopFeatureDeck {
             if (confirmExperimental(true) && connection == session.connectionId()) session.setSpatial(requested);
         });
         card.add(spatial);
-        deck.add(card);
+        return card;
     }
 
     private void findBudsControls(DesktopUi.Stack card, FeatureDescriptor spec, boolean writable) {

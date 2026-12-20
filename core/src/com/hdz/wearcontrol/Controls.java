@@ -16,6 +16,26 @@ public interface Controls {
     int CAP_DEEPX = 8;
     int CAP_EQUALIZER = 32;
 
+    // Bits 8..10 carry the subset of modes supported by two-mode devices. Old snapshots
+    // and drivers only carry CAP_NOISE and continue to expose all three modes.
+    int NOISE_SUBSET_BITS = 7 << 8;
+    static int restrictNoiseModes(int mask) { return (mask & 7) << 8; }
+    static boolean canControlNoise(int caps, int mode) {
+        return (caps & CAP_NOISE) != 0 && allowsNoise(caps, mode);
+    }
+    static boolean allowsNoise(int caps, int mode) {
+        if (mode < MODE_ANC || mode > MODE_TRANS) return false;
+        int subset = (caps & NOISE_SUBSET_BITS) >>> 8;
+        return subset == 0 || (subset & (1 << mode)) != 0;
+    }
+    static int[] visibleNoiseModes(int caps, int[] order) {
+        if ((caps & NOISE_SUBSET_BITS) == 0) return order;
+        int[] visible = new int[order.length];
+        int size = 0;
+        for (int mode : order) if (allowsNoise(caps, mode)) visible[size++] = mode;
+        return java.util.Arrays.copyOf(visible, size);
+    }
+
     // ---- 验证等级: 如实标注, UI 据此挂"实验性支持·未验证" ----
     int VERIF_REAL = 0;     // 本项目真机验证过
     int VERIF_UNTESTED = 1; // 协议来自社区逆向文档, 未在本项目真机验证
@@ -45,6 +65,8 @@ public interface Controls {
     }
 
     void queryBattery();
+    /** This protocol pushes a full snapshot on connect and has no independent status-read command. */
+    default boolean refreshByReconnecting() { return false; }
 
     void queryNoise();
 

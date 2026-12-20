@@ -57,7 +57,13 @@ public class TwsTileService extends TileService {
     }
 
     private ListenableFuture<TileBuilders.Tile> requestTile(RequestBuilders.TileRequest requestParams) {
-        logDevice(requestParams.getDeviceParameters());
+        DeviceParametersBuilders.DeviceParameters device = requestParams.getDeviceParameters();
+        logDevice(device);
+        android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
+        int widthDp = device == null ? 0 : device.getScreenWidthDp();
+        int heightDp = device == null ? 0 : device.getScreenHeightDp();
+        final float sideDp = widthDp > 0 && heightDp > 0 ? Math.min(widthDp, heightDp)
+                : Math.min(metrics.widthPixels, metrics.heightPixels) / Math.max(1f, metrics.density);
 
         // 磁贴文字跟随 App 内语言设置(设置页切中/英后磁贴不改的话会很怪)
         final Context lc = AppLocale.localizedContext(this);
@@ -77,7 +83,7 @@ public class TwsTileService extends TileService {
                         try {
                             int current = address.equals(TileStore.deviceAddress(lc))
                                     ? connection[0] : BluetoothLink.UNKNOWN;
-                            return render(lc, TileStore.readOrEmpty(lc).forConnection(current));
+                            return render(lc, TileStore.readOrEmpty(lc).forConnection(current), sideDp);
                         } catch (RuntimeException e) {
                             Log.w(TAG, "tile state failed", e);
                             return tile(TileLayouts.minimal(), FALLBACK_VERSION);
@@ -87,7 +93,9 @@ public class TwsTileService extends TileService {
         BluetoothLink.query(this, address, new BluetoothLink.Callback() {
             @Override public void onResult(int state) {
                 if (state == BluetoothLink.CONNECTED && permitted && click != null && TileLedger.current(TwsTileService.this, click)) {
-                    ControlHub.get(TwsTileService.this).performFromTile(click.command.mode, address);
+                    int requested = click.command.mode;
+                    if (requested == -1 || Controls.allowsNoise(TileStore.readOrEmpty(lc).caps, requested))
+                        ControlHub.get(TwsTileService.this).performFromTile(requested, address);
                 }
                 connection[0] = state;
                 result.run();
@@ -96,7 +104,7 @@ public class TwsTileService extends TileService {
         return result;
     }
 
-    private TileBuilders.Tile render(Context lc, TileSnapshot snapshot) {
+    private TileBuilders.Tile render(Context lc, TileSnapshot snapshot, float sideDp) {
         long now = System.currentTimeMillis();
         long end = snapshot.pendingExpiresAt();
         boolean hasActivePending = snapshot.pendingMode >= 0 && end > now;
@@ -106,7 +114,7 @@ public class TwsTileService extends TileService {
         final String version = TileRenderSpec.version(effective, tileStyle, AppPrefs.lang(lc));
         try {
             TileActions actions = new TileActions(lc);
-            LayoutElementBuilders.Layout layout = layout(lc, effective, tileStyle, actions);
+            LayoutElementBuilders.Layout layout = TileLayouts.build(lc, effective, tileStyle, actions, sideDp);
             if (!hasActivePending) return tile(layout, version);
             // 即使进程在切换中被杀，宿主也能在目标过期后恢复已确认的档位。
             TileActions fallbackActions = new TileActions(lc);
@@ -118,7 +126,7 @@ public class TwsTileService extends TileService {
                                             .setStartMillis(now)
                                             .setEndMillis(end).build()).build())
                             .addTimelineEntry(new TimelineBuilders.TimelineEntry.Builder()
-                                    .setLayout(layout(lc, snapshot.withoutPending(), tileStyle, fallbackActions)).build())
+                                    .setLayout(TileLayouts.build(lc, snapshot.withoutPending(), tileStyle, fallbackActions, sideDp)).build())
                             .build()).build();
         } catch (RuntimeException e) {
             // 布局构建出任何意外都不能让整块磁贴变红: 先给能点进来的兜底布局
@@ -131,10 +139,6 @@ public class TwsTileService extends TileService {
                 return tile(TileLayouts.minimal(), FALLBACK_VERSION);
             }
         }
-    }
-
-    private static LayoutElementBuilders.Layout layout(Context context, TileSnapshot snapshot, int style, TileActions actions) {
-        return TileLayouts.build(context, snapshot, style, actions);
     }
 
     @Override

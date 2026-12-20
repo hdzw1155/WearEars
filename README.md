@@ -5,14 +5,44 @@
 [![Release](https://img.shields.io/github/v/release/hdzw1155/WearEars)](https://github.com/hdzw1155/WearEars/releases)
 [![License](https://img.shields.io/github/license/hdzw1155/WearEars)](https://github.com/hdzw1155/WearEars/blob/main/LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Wear%20OS%203%2B%20%7C%20Android%2011%2B%20%7C%20HUD%20%7C%20TV%20%7C%20Windows-3DDC84)
-![Version](https://img.shields.io/badge/version-0.5.0-blue)
+![Version](https://img.shields.io/badge/version-0.5.1-blue)
 ![Data collection](https://img.shields.io/badge/data_collection-none-success)
 
-在**Wear OS 3+手表、Android 11+手机、智能眼镜/XR头显、Android TV与Windows 10/11电脑**上跨品牌查看TWS蓝牙耳机电量、切换降噪与音效的开源工具（Android应用ID：`com.hdz.wearcontrol`，当前版本：`0.5.0`/`versionCode 19`，最低API 30、目标API 34）。所有通信仅走本地蓝牙与私有局域网，不连公网、不依赖云端、不收集也不上传任何数据。
+在**Wear OS 3+手表、Android 11+手机、智能眼镜/XR头显、Android TV与Windows 10/11电脑**上跨品牌查看TWS蓝牙耳机电量、切换降噪与音效的开源工具（Android应用ID为`com.hdz.wearcontrol`，版本`0.5.1`，versionCode 24，最低API 30、目标API 34）。所有通信仅走本地蓝牙与私有局域网，不依赖云端，不收集或上传数据。
 
 > ⚠️ **风险提示**：本项目部分品牌协议来自社区逆向资料，并包含大量AI辅助编写的代码。私有蓝牙指令未经原厂授权，切换实验性功能或响铃寻机时存在突发爆音、音量突变、固件异常甚至损坏设备的风险。**首次试用新机型或点击标有「实验」的功能前，请务必摘下耳机并调低系统音量。**
 
 ---
+
+## 0.5.1 新增品牌与功能
+
+Android / Wear OS 与 Windows 共用 18 套品牌驱动。Android / Wear OS 可直连以下所有型号。Windows 可直连表中使用经典蓝牙的型号，QCY 和 TOZO 的低功耗蓝牙控制需要由手机或手表连接。以下新增项目均为实验适配，依据社区设备报文与公开实现离线核对。
+
+| 品牌 | 已接入型号或型号族 | 可以做什么 |
+| --- | --- | --- |
+| **QCY** | **H3、MeloBuds N65** | 三态切换、固件与当前耳机 EQ。H3 显示整机电量和游戏模式状态，可恢复已记录的原厂十段默认曲线。N65 单独显示左右耳和盒电量，可切换游戏低延迟及 11 种原厂硬件 EQ。EQ 仅在蓝牙协商的单包容量足够时开放相应写入，操作后逐段核对耳机读回的曲线。写控对应已记录固件 H3 0.9.1.2、N65 2.0.13。 |
+| **JBL** | Tour Pro 3 | 降噪、关闭、环境感知与 TalkThru 人声通透。耳机回报后可调降噪和环境感知强度（各 1–7 级），读取佩戴及耳机空间音频开关状态。 |
+| **Nothing / CMF** | Nothing Ear (1)、(2)、(3)、(stick)、(open)、(a)、Ear（2024）、Headphone (1)；CMF Buds、Buds Pro、Pro 2、Buds 2、2 Plus、2a、Headphone Pro、Neckband Pro | 16 款按回包提供电量和低延迟。14 款支持三态，Ear (stick) 与 Ear (open) 无此入口。15 款有耳机 EQ 预设；Ear (a)、CMF Buds 2、CMF Headphone Pro 还可选四档降噪。 |
+| **EarFun** | Air Pro 4 | 三态、左右耳和盒电量、固件。切换后会等耳机完成处理，再用读回状态更新界面。 |
+| **TOZO** | NC9 Pro | 左右耳电量，关闭、普通降噪、通透、抗风噪、休闲、自适应六种模式。该型号的盒电量需要另一条连接，本版显示未知。 |
+| **声阔 Soundcore** | Q20i、Life Q30、Life Q35、Space One、Space One Pro、Space 2、Space Q45、Space A40、Liberty 4 NC、Liberty 5、P40i、P30i / R50i NC、P20i / P25i / R50i、P31i / R60i NC | 14 个型号族中，12 族可切换三态、13 族可读电量。Space 2 当前提供三态；P20i 与 P31i 两族提供电量。Q30/Q35 另有 22 个耳机 EQ 预设和三种降噪场景。 |
+| **Bose** | QC35、QC35 II、QC45、QuietComfort Headphones / SC、NC700、初代 QuietComfort Earbuds、二代 QuietComfort Ultra Headphones、二代 QuietComfort Ultra Earbuds、Ultra Open Earbuds | 按产品编号确认功能。QC35 系列有降噪与关闭，QC45 等有消噪与通透。NC700 有 0–10 级强度，二代 Ultra Earbuds 可读取分耳及盒电量。Ultra Open 只显示已回报的状态。 |
+| **SoundPEATS** | H3 | 三态、按耳机返回的降噪场景、左右耳和盒电量、游戏与多点状态。在已记录固件上可写入 100 Hz 单段硬件曲线，选择 0 或 +6 dB，旧曲线无法读回。 |
+| **三星** | Galaxy Buds、Buds+、Buds Live、Buds Pro、Buds2、Buds2 Pro、Buds FE、Buds4 Pro | 八款都有左右耳电量、佩戴和六档耳机 EQ。初代没有盒电量。Pro、Buds2、Buds2 Pro、FE、Buds4 Pro 有三态；Pro 和 FE 有两级降噪强度。 |
+
+QCY 先在系统蓝牙里连接音频，再打开 WearEars。Android 11 按系统提示允许扫描所需的位置权限；Android 12 及以上允许“附近设备”。应用用厂商广播里的产品标识与已配对耳机地址匹配控制端。[H3 设备记录](https://github.com/tsnery/h3-control/blob/783baf5e03f68cac3f000f1100ce295dc3f4fdab/docs/protocol/qcy-h3-rcsp.md) · [N65 设备记录](https://github.com/MatheusFerreiraS/OpenQCY-Desktop-n65/blob/e32e4be9de6599b5a935b69ac0a03c8215f95c50/docs/n65-protocol-research.md)
+
+### 通用耳机、本机调音与空间试听
+
+| 想试的功能 | 从哪里进入 | 生效范围 |
+| --- | --- | --- |
+| 通用耳机电量 | Android 或手表在系统蓝牙连接耳机后打开应用，点电量区刷新 | 耳机声明 Fast Pair 消息服务并发送三段电量时，显示左右耳和盒电量。其他耳机使用系统上报或标准电池服务。 |
+| 本机五段 EQ［实验］ | 设置 → 本机均衡器，选择音频试听 | 手机或手表本机播放，60 Hz 至 14 kHz，各段 ±6 dB，可保存、恢复平直。提升频段时自动预留余量。外部播放器需共享有效音频会话，生效状态显示在页面上。 |
+| 空间试听与头追［实验］ | 360° 空间实验室 → 开始试听或选择 WAV 文件 | 16 位 PCM WAV，单声道或双声道，44.1/48 kHz。直达声与四壁反射随相对方位变化。Android 13+ 开放单个头追传感器且收到有效样本时，可校准正前方并随转头试听。 |
+
+Sony 新增 WH-1000XM2、WH-ULT900N、WF-SP800N、WF-C500/C510/C710N 等型号识别。Android 也可用 Sony MDR 或 Edifier 的专属服务标识识别改名设备。具体控制以当前耳机回包为准。[Sony 社区设备记录](https://gadgetbridge.org/gadgets/headphones/sony/)
+
+Fast Pair 分耳电量遵循 [Google 设备信息规范](https://developers.google.com/nearby/fast-pair/specifications/extensions/deviceinformation)。三星协议和样本来自 [GalaxyBudsClient](https://github.com/timschneeb/GalaxyBudsClient/tree/da9da2783f865b97c560e78c5153bc0228c72674)。通用电量遵循 [Bluetooth SIG Battery Service](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/BAS_v1.1/out/en/index-en.html)。多数 Android 设备会限制应用访问头追数据，此时仍可拖动声源试听。[Android 头追传感器](https://developer.android.com/reference/android/hardware/Sensor#TYPE_HEAD_TRACKER)
 
 ## 0.5.0大版本更新了什么
 
@@ -74,7 +104,7 @@
 | 耳机品牌 | 传输方式 | 基础控制（降噪/电量） | 扩展特性（按探测开放，多为实验性） | 验证状态 |
 | --- | --- | --- | --- | --- |
 | **vivo/iQOO** | RFCOMM (GAIA) | 三态降噪/左中右电量 | 降噪档位、DeepX/EQ、空间音频、低延迟、佩戴、查找、固件 | ✅ 历史真机：vivo TWS Air3 Pro（含Windows直连与低延迟回执实测） |
-| **华为FreeBuds/荣耀HONOR** | RFCOMM (SPP) | 三态降噪/左中右电量（含充电） | 降噪档位、抗风噪、通透人声、内置EQ、低延迟、佩戴、空间音频（HONOR隔离不发不兼容帧） | ✅ 历史真机：FreeBuds 6i、SE 4 ANC、HONOR Earbuds X9 |
+| **华为FreeBuds/荣耀HONOR/华为智能眼镜** | RFCOMM (SPP) | 三态降噪/左中右电量（含充电）；智能眼镜跳过降噪探测、按回包显示单整机或左右镜腿电量 | 降噪档位、抗风噪、通透人声、内置EQ、低延迟、佩戴、空间音频（HONOR隔离不发不兼容帧；`HUAWEI Eyewear / Eyewear 2 / EYEWEAR II / 华为智能眼镜`仅做无降噪实验试探，不支持时回落标准蓝牙） | ✅ 历史真机：FreeBuds 6i、SE 4 ANC、HONOR Earbuds X9；⚠️ 智能眼镜待真机验收 |
 | **小米/Redmi Buds** | RFCOMM (RCSP/MMA) | 按型号确认三态/左中右电量 | 降噪档位、自适应、通透、低延迟、双设备、佩戴、查找、空间音频（6 Play/6 Active禁用降噪） | ✅ 历史真机：Redmi Buds 6；其余型号实验性 |
 | **OPPO/一加/realme** | RFCOMM (OPOv1) | 三态降噪/左中右电量（含充电） | 降噪档位、抗风噪（经能力回包确认后开放）、EQ、空间音频、低延迟、佩戴、查找 | ✅ 历史真机：Enco Air5 Pro、Enco Free4 |
 | **原道NiceHCK** | RFCOMM (SPP) | 三态降噪/左中右电量 | 降噪深度、抗风噪等（按固件版本门控） | ✅ 历史真机：OriG in原道原点 |
@@ -82,32 +112,35 @@
 | **漫步者EDIFIER** | RFCOMM (SPP)/BLE GATT | 按group映射（未知只读）/电量 | 降噪深度、抗风噪、低延迟 | ⚠️ 实验性（社区资料实现，未真机验证） |
 | **弱水时砂RoseLink** | BLE GATT/RFCOMM | 按型号族映射/左中右电量 | 入耳检测、低延迟等 | ⚠️ 实验性（社区资料实现，未真机验证） |
 | **Technics EAH-AZ** | RFCOMM (RACE) | 回包确认三态/左中右电量 | 降噪/通透强度等（不含A800） | ⚠️ 实验性（社区资料实现，未真机验证） |
-| **其他蓝牙耳机** | 系统蓝牙Profile+广播 | 仅整机总电量（只读，不发私有指令） | 支持本机单端空间音频与360°实验室 | ⚠️ 标准兜底 |
+| **QCY、JBL、Nothing / CMF、EarFun、TOZO、声阔、Bose、SoundPEATS、三星** | 按型号使用 BLE GATT 或经典蓝牙 | 见上方 0.5.1 型号表 | 按设备报告和固件开放 | ⚠️ 社区记录与离线回归，待本项目对应型号真机验收 |
+| **其他蓝牙耳机** | Android 系统蓝牙、Fast Pair、标准电池服务 | 按耳机报告显示总电量或分耳及盒电量 | 本机 EQ 与空间实验室按播放端能力开放 | ⚠️ 标准兜底，高级硬件功能取决于耳机协议 |
 
-> 9个品牌驱动均可在构建期按需裁剪，未知品牌或无私有链路时自动退回系统标准蓝牙状态，不会向陌生耳机盲发私有指令。
+> 18 个品牌驱动均可在构建期裁剪。Android 遇到无法识别或识别结果冲突的设备时走标准蓝牙。已识别耳机的私有握手失败时，主界面会核对同一台耳机的系统音频连接，成功后转入只读模式。此时点「重试耳机高级控制」可重新连接厂商协议。
 
 ---
 
 ## 🚀 安装与使用
 
-请前往[Releases](https://github.com/hdzw1155/WearEars/releases)下载最新正式版：
+请前往[GitHub Releases](https://github.com/hdzw1155/WearEars/releases)下载对应平台安装包（`WearEars-0.5.1.apk`与`WearEars-0.5.1-Windows.exe`）。
 
-### Android端（手表/手机/智能眼镜/XR/TV共用`WearEars-0.5.0.apk`）
+### Android端（手表/手机/智能眼镜/XR/TV共用`WearEars-0.5.1.apk`）
 
 1. **先配对耳机**：在手表或手机的系统蓝牙里正常连上耳机（若使用局域网「从机遥控」模式，仅需在主机端连耳机）。
 2. **安装APK**：
-   - **Android手机/智能眼镜/XR/TV**：直接安装或通过`adb install -r WearEars-0.5.0.apk`侧载。
-   - **Wear OS手表**：用手机上的**WearOS工具箱**/水滴助手/Bugjaeger无线调试安装，或电脑执行`adb install -r WearEars-0.5.0.apk`。
+   - **Android手机/智能眼镜/XR/TV**：直接安装或通过`adb install -r WearEars-0.5.1.apk`侧载。
+   - **Wear OS手表**：用手机上的**WearOS工具箱**/水滴助手/Bugjaeger无线调试安装，或电脑执行`adb install -r WearEars-0.5.1.apk`。
    - **两个常见安装坑**：
      1. 反复下载同名包时，手机或工具箱可能会把文件重命名为`.apk.1`，ADB会直接拒装，请确保文件名以`.apk`结尾。
-     2. 官方Release发布的`WearEars-0.5.0.apk`延续了`v0.4.x`与`v0.5.0-exp*`官方签名，可直接覆盖升级；如果设备上装着自行编译的本地调试包并提示签名冲突，请先卸载旧版再装新版。
+     2. 0.5.1的Android内部版本码为24，使用与0.5.0相同的发布签名，已安装0.5.0的用户可直接保留数据覆盖升级；若与自编译签名冲突，请保留原应用并改用对应签名的安装包。
 3. **首次启动与磁贴**：首次打开或跨`versionCode`升级需确认免责声明；手表端可在磁贴列表添加「耳机控制」磁贴，手机端可在下拉快捷设置面板添加WearEars快捷磁贴。
+4. 在手表App的「设置 → 磁贴样式」选「至上」，即可使用红蓝黄分段电量条。此项单独控制磁贴外观。
 
-### Windows端（Windows 10/11 64位使用`WearEars-0.5.0-Windows.exe`）
+### Windows端（Windows 10/11 64位使用`WearEars-0.5.1-Windows.exe`）
 
 1. 在Windows蓝牙设置中正常配对并连接耳机。
-2. 下载单个`WearEars-0.5.0-Windows.exe`直接双击运行（无需安装Java，首次启动会自动静默释放运行缓存到`%LOCALAPPDATA%\WearEars-Desktop\`，后续双击秒开）。
+2. 下载单个`WearEars-0.5.1-Windows.exe`直接双击运行（无需安装Java，首次启动会自动静默释放运行缓存到`%LOCALAPPDATA%\WearEars-Desktop\`，后续双击秒开；因个人开源包未购商业代码签名，若遇Windows Defender或火绒等安全软件提示，确认SHA-256一致后放行即可）。
 3. 启动后会常驻任务栏右下角通知区（`^`隐藏图标面板，可拖到任务栏固定显示）：悬停查看电量，左键弹出/收起控制卡片，右键快捷切降噪或打开设置。
+4. 点面板右上角的双箭头可切换紧凑和宽屏布局，下次启动会记住所选布局。「选择设备」直接打开已配对耳机列表。
 
 ---
 
@@ -121,13 +154,13 @@
 # 运行纯核心规则单测
 py -X utf8 build.py core
 
-# 运行全部19套Android/核心/9大驱动自动化测试（含87472项协议健壮性压测、401项脱敏诊断检查、480029项空间音频DSP检查与331组中英文文案对等检查）
+# 运行核心、Android 平台、18 套品牌驱动、空间 DSP 和 EQ 回归
 py -X utf8 build.py test
 
 # 全量测试 + 构建APK + zipalign + apksigner签名校验（产物：build/WearEars.apk）
 py -X utf8 build.py verify
 
-# Windows桌面端全量编译 + 795项桌面单测 + 蓝牙桥冒烟 + 独立单文件EXE打包（产物：build/desktop/WearEars-Windows.exe）
+# Windows 桌面端全量编译、桌面单测、蓝牙桥冒烟与独立单文件 EXE 打包（产物：build/desktop/WearEars-Windows.exe）
 py -X utf8 desktop/build_desktop.py verify
 ```
 

@@ -34,6 +34,7 @@ import java.util.List;
 public class MainActivity extends Activity implements TwsClient.Listener, ControlHub.UiListener, MainPanel.Actions {
 
     private static final int REQ_PERM = 1;
+    private static final int REQ_BLE_SCAN = 2;
     private static final long TEMP_SUB_MS = 1600L;
     // 视觉令牌 (与 res/values/colors.xml 保持一致; 代码里要动态给自绘控件上色)
     private static final int COL_ACCENT = 0xFF2B6CB0;
@@ -187,6 +188,7 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
 
     private boolean disclaimerDialogUp = false;
     private boolean permPrompted = false;
+    private boolean scanPrompted, scanNeeded;
     private AlertDialog disclaimerDialog, noticeDialog;
 
     /** 主界面是否在前台(onResume/onPause 维护; 断开后的自动重连只在界面前台时投任务) */
@@ -778,6 +780,8 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
                 || textRes == R.string.status_parked
                 || textRes == R.string.status_mesh_connected
                 || (textRes == R.string.status_connecting && client != null && client.isConnected());
+        boolean retryManufacturer = textRes == R.string.status_connected
+                && curMeshMode != LocalMeshManager.MODE_CLIENT && client != null && client.standardFallbackLive();
         if (ctaReconnect != null) {
             boolean showCta = textRes != R.string.status_connecting
                     && textRes != R.string.status_mesh_connecting
@@ -788,12 +792,14 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
                 ((TextView) ctaReconnect).setText(textRes == R.string.status_mesh_unconfigured
                         ? R.string.cta_open_settings : R.string.cta_reconnect);
             }
-            ctaReconnect.setVisibility(showCta ? View.VISIBLE : View.GONE);
+            if (retryManufacturer && ctaReconnect instanceof TextView)
+                ((TextView) ctaReconnect).setText(R.string.cta_retry_vendor);
+            ctaReconnect.setVisibility(showCta || retryManufacturer ? View.VISIBLE : View.GONE);
         }
         lastConnState = connectedVisual;
         if (supDial != null) {
             supDial.setConnectionState(getString(textRes), stateSub, color,
-                    lastConnState, breathing, !lastConnState
+                    lastConnState, breathing, retryManufacturer || !lastConnState
                             && textRes != R.string.status_connecting
                             && textRes != R.string.status_mesh_connecting);
         }
@@ -873,12 +879,9 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
             return;
         }
         permPrompted = false;
-        if (AppPrefs.hasDisclaimer(this) && hasPerm()
-                && stateRes == R.string.status_no_perm && !hasScanPerm()) {
-            permPrompted = true;
-            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_SCAN}, REQ_PERM);
-            return;
-        }
+        scanPrompted = false;
+        if (requestMissingScanPermission()) return;
+        if (client != null && client.retryManufacturer()) return;
         clearData();
         tryConnect();
     }
@@ -886,6 +889,7 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
     @Override
     public void onConnectionState(final int state, final int hint) {
         if (!resumed) return;
+        scanNeeded = state == R.string.status_no_perm && hint == R.string.sub_scan_permission_action;
         connecting = state == R.string.status_connecting;
         boolean parked = state == R.string.status_parked;
         boolean contested = state == R.string.status_channel_contested;
@@ -904,6 +908,7 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
             subText = hint == 0 ? TileStore.readOrEmpty(this).name : getString(hint);
         }
         setState(state, color, hollow, connecting, subText);
+        if (state == R.string.status_no_perm) requestMissingScanPermission();
         showSession();
     }
 
@@ -944,12 +949,9 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
             return;
         }
         permPrompted = false;
+        scanPrompted = false;
         if (!AppPrefs.hasDisclaimer(this) || !hasPerm()) { tryConnect(); return; }
-        if (stateRes == R.string.status_no_perm && !hasScanPerm()) {
-            permPrompted = true;
-            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_SCAN}, REQ_PERM);
-            return;
-        }
+        if (requestMissingScanPermission()) return;
         // 刷新是一笔跨重连的同步请求，不能在离线时退化成只尝试 connect。
         ControlHub shared = ControlHub.get(this);
         client = shared;
@@ -959,6 +961,8 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
     }
 
     private void setMode(int mode) {
+        DeviceState active = activeState();
+        if (active != null && !Controls.allowsNoise(active.caps, mode)) return;
         haptic(HapticFeedbackConstants.KEYBOARD_TAP);
         if (curMeshMode == LocalMeshManager.MODE_CLIENT) {
             if (meshClientConnected && !remoteState.connected) return;
@@ -980,7 +984,7 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
 
     private void cycleNoiseMode() {
         DeviceState ds = activeState();
-        int next = LocalControlReceiver.nextNoiseMode(ds != null ? ds.mode : -1);
+        int next = LocalControlReceiver.nextNoiseMode(ds != null ? ds.mode : -1, ds != null ? ds.caps : 0);
         setMode(next);
     }
 
@@ -995,9 +999,12 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
                 break;
             }
         }
-        int nextIdx = Math.max(0, Math.min(order.length - 1, idx + (delta >= 0 ? 1 : -1)));
-        if (order[nextIdx] != cur) {
-            setMode(order[nextIdx]);
+        int step = delta >= 0 ? 1 : -1;
+        for (int i = Math.max(0, Math.min(order.length - 1, idx + step)); i >= 0 && i < order.length; i += step) {
+            if (Controls.allowsNoise(ds != null ? ds.caps : 0, order[i])) {
+                if (order[i] != cur) setMode(order[i]);
+                break;
+            }
         }
     }
 
@@ -1177,17 +1184,28 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
     }
 
     private void onRefreshPermissionDenied() {
+        String hint = getString(scanNeeded ? R.string.sub_scan_permission_action : R.string.sub_no_perm_action);
         setState(R.string.status_no_perm, colDanger(), false, false,
-                getString(R.string.sub_no_perm_action));
-        setSub(getString(R.string.sub_no_perm_action));
+                hint);
+        setSub(hint);
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQ_BLE_SCAN) {
+            if (hasPerm() && hasScanPerm()) {
+                scanPrompted = false;
+                if (resumed) tryConnect();
+            } else {
+                onRefreshPermissionDenied();
+            }
+            return;
+        }
         if (requestCode == REQ_PERM) {
             if (hasPerm()) {
                 permPrompted = false;
+                scanPrompted = !hasScanPerm();
                 if (resumed) tryConnect();
             } else {
                 onRefreshPermissionDenied();
@@ -1198,9 +1216,7 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
     // ---------------- 视图渲染 ----------------
 
     private void syncHostSpatial(DeviceState ds) {
-        boolean hwSpatialOn = ds != null && ds.connected
-                && (Boolean.TRUE.equals(ds.spatial)
-                        || Integer.valueOf(1).equals(ds.featureValue(FeatureId.SPATIAL_AUDIO)));
+        boolean hwSpatialOn = ds != null && ds.hardwareSpatialOn();
         WearEarsSpatialEffect.get(this).sync(this, hwSpatialOn);
     }
 
@@ -1388,9 +1404,17 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
     }
 
     private boolean hasScanPerm() {
-        return Build.VERSION.SDK_INT < 31
-                || checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)
-                == PackageManager.PERMISSION_GRANTED;
+        return BluetoothAccess.scan(this);
+    }
+
+    private boolean requestMissingScanPermission() {
+        if (!resumed || !scanNeeded || stateRes != R.string.status_no_perm || !AppPrefs.hasDisclaimer(this)
+                || !hasPerm() || hasScanPerm()) return false;
+        if (!scanPrompted) {
+            scanPrompted = true;
+            requestPermissions(new String[]{BluetoothAccess.scanPermission()}, REQ_BLE_SCAN);
+        }
+        return true;
     }
 
 

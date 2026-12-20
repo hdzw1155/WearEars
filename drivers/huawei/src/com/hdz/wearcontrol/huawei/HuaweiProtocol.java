@@ -80,6 +80,16 @@ public final class HuaweiProtocol {
         return name.toLowerCase(Locale.ROOT).contains("honor") || name.contains("荣耀");
     }
 
+    public static boolean isEyewear(String name) {
+        if (name == null || isHonor(name)) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.contains("eyewear") || name.contains("智能眼镜");
+    }
+
+    public static boolean supportsAnc(String name) {
+        return !isEyewear(name);
+    }
+
     public static boolean isPro3Or7i(String name) {
         if (isHonor(name)) return false;
         return normalize(name).matches("(huawei)?freebuds(pro3|7i)");
@@ -102,7 +112,8 @@ public final class HuaweiProtocol {
 
     public static boolean supportsMultipoint(String name) {
         if (isHonor(name)) return false;
-        return normalize(name).matches("(huawei)?(freebuds(5i|6i|7i|7|se4anc|pro2|pro3|pro4|pro5)|freeclip2)");
+        return isEyewear(name)
+                || normalize(name).matches("(huawei)?(freebuds(5i|6i|7i|7|se4anc|pro2|pro3|pro4|pro5)|freeclip2)");
     }
 
     public static OptionItem[] ancLevelOptions(String name) {

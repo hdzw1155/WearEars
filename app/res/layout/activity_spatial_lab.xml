@@ -91,6 +91,35 @@
                 android:textStyle="bold" />
 
             <!-- Scene Selection Card -->
+            <TextView
+                android:id="@+id/spatial_lab_file"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:minHeight="42dp"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="@string/spatial_lab_file" />
+            <TextView
+                android:id="@+id/spatial_track"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:minHeight="42dp"
+                android:focusable="true"
+                android:gravity="center"
+                android:padding="4dp"
+                android:text="@string/lab_track_off" />
+            <TextView
+                android:id="@+id/spatial_recenter"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:minHeight="42dp"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="@string/lab_track_center"
+                android:visibility="gone" />
             <LinearLayout
                 android:id="@+id/spatial_scene_card"
                 android:layout_width="match_parent"

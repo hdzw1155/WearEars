@@ -9,6 +9,9 @@ import android.bluetooth.BluetoothProfile;
 import android.bluetooth.BluetoothStatusCodes;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -24,6 +27,9 @@ import java.util.Set;
 final class AudioConnections {
     private static final String TAG = "AudioConnections";
     interface Callback { void onResult(List<BluetoothDevice> devices, boolean complete); }
+    interface RouteCallback {
+        void onResult(List<BluetoothDevice> devices, boolean complete, String routedAddress);
+    }
     static int profile(String action) {
         if ("android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED".equals(action)) return BluetoothProfile.A2DP;
         if ("android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED".equals(action)) return BluetoothProfile.HEADSET;
@@ -32,9 +38,49 @@ final class AudioConnections {
     }
 
     static void query(final Context context, final int disconnectedProfiles, final Callback callback) {
+        queryRoutes(context, disconnectedProfiles, (devices, complete, routed) -> callback.onResult(devices, complete));
+    }
+
+    static void queryRoutes(Context context, int disconnectedProfiles, RouteCallback callback) {
         new Handler(Looper.getMainLooper()).post(new Runnable() {
             @Override public void run() { new Probe(context, disconnectedProfiles, callback).start(); }
         });
+    }
+
+    /** An audio route is identity evidence only when its Bluetooth address matches a bonded peer. */
+    private static BluetoothDevice routedPeer(Context context, BluetoothAdapter adapter, int excluded) {
+        if (Build.VERSION.SDK_INT < 33 || adapter == null) return null;
+        try {
+            if (!adapter.isEnabled() || context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                    != PackageManager.PERMISSION_GRANTED) return null;
+            AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (audio == null) return null;
+            AudioAttributes media = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build();
+            String address = null;
+            for (AudioDeviceInfo output : audio.getAudioDevicesForAttributes(media)) {
+                if (output == null || !output.isSink()) continue;
+                int profile;
+                switch (output.getType()) {
+                    case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP: profile = BluetoothProfile.A2DP; break;
+                    case AudioDeviceInfo.TYPE_BLUETOOTH_SCO: profile = BluetoothProfile.HEADSET; break;
+                    case AudioDeviceInfo.TYPE_BLE_HEADSET:
+                    case AudioDeviceInfo.TYPE_BLE_SPEAKER: profile = BluetoothProfile.LE_AUDIO; break;
+                    default: continue;
+                }
+                if ((excluded & (1 << profile)) != 0) continue;
+                String next = output.getAddress();
+                if (next == null || next.isEmpty() || "02:00:00:00:00:00".equals(next)
+                        || "00:00:00:00:00:00".equals(next)) return null;
+                if (address != null && !address.equalsIgnoreCase(next)) return null;
+                address = next;
+            }
+            if (address != null) for (BluetoothDevice bonded : adapter.getBondedDevices()) {
+                if (address.equalsIgnoreCase(safeAddress(bonded))) return bonded;
+            }
+        } catch (RuntimeException unavailable) {
+            Log.d(TAG, "Media route unavailable", unavailable);
+        }
+        return null;
     }
 
     private static String safeAddress(BluetoothDevice device) {
@@ -51,7 +97,11 @@ final class AudioConnections {
             int[] gids = new int[connected.size()];
             for (int i = 0; i < connected.size(); i++) {
                 BluetoothDevice d = connected.get(i);
-                int gid = d == null ? BluetoothLeAudio.GROUP_ID_INVALID : le.getGroupId(d);
+                int gid = BluetoothLeAudio.GROUP_ID_INVALID;
+                if (d != null) {
+                    try { gid = le.getGroupId(d); }
+                    catch (RuntimeException unavailable) { Log.d(TAG, "LE Audio group unavailable", unavailable); }
+                }
                 gids[i] = gid;
                 if (gid != BluetoothLeAudio.GROUP_ID_INVALID) {
                     List<BluetoothDevice> members = groups.get(gid);
@@ -96,7 +146,7 @@ final class AudioConnections {
     private static final class Probe {
         final Context context;
         final int excluded;
-        final Callback callback;
+        final RouteCallback callback;
         final Handler main = new Handler(Looper.getMainLooper());
         final Map<String, BluetoothDevice> devices = new LinkedHashMap<String, BluetoothDevice>();
         BluetoothAdapter adapter;
@@ -105,7 +155,7 @@ final class AudioConnections {
         boolean incomplete;
         final Runnable timeout = new Runnable() { @Override public void run() { incomplete = true; finish(); } };
 
-        Probe(Context context, int excluded, Callback callback) {
+        Probe(Context context, int excluded, RouteCallback callback) {
             this.context = context.getApplicationContext(); this.excluded = excluded; this.callback = callback;
         }
         void postToMain(Runnable r) {
@@ -120,13 +170,16 @@ final class AudioConnections {
                 BluetoothManager manager = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
                 adapter = manager == null ? null : manager.getAdapter();
                 if (adapter == null || !adapter.isEnabled()) { finish(); return; }
-                boolean le = false;
-                if (Build.VERSION.SDK_INT >= 33) {
-                    int support = adapter.isLeAudioSupported();
-                    le = support == BluetoothStatusCodes.FEATURE_SUPPORTED;
-                    incomplete = !le
-                            && support != BluetoothStatusCodes.FEATURE_NOT_SUPPORTED
-                            && support != BluetoothStatusCodes.FEATURE_NOT_CONFIGURED;
+                boolean le = Build.VERSION.SDK_INT >= 33;
+                if (le) {
+                    try {
+                        int support = adapter.isLeAudioSupported();
+                        le = support != BluetoothStatusCodes.FEATURE_NOT_SUPPORTED
+                                && support != BluetoothStatusCodes.FEATURE_NOT_CONFIGURED;
+                    } catch (RuntimeException unavailable) {
+                        // Still ask each profile independently when the feature service is restarting.
+                        Log.d(TAG, "LE Audio support unavailable", unavailable);
+                    }
                 }
                 remaining = le ? 3 : 2;
                 main.postDelayed(timeout, 1500L);
@@ -211,7 +264,10 @@ final class AudioConnections {
             if (done) return;
             done = true;
             main.removeCallbacks(timeout);
-            callback.onResult(new ArrayList<BluetoothDevice>(devices.values()), !incomplete);
+            BluetoothDevice routed = routedPeer(context, adapter, excluded);
+            String routedAddress = safeAddress(routed);
+            if (routedAddress != null) devices.put(routedAddress, routed);
+            callback.onResult(new ArrayList<BluetoothDevice>(devices.values()), !incomplete, routedAddress);
         }
     }
     private AudioConnections() { }

@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /** Sony MDR V1/V2 的帧、能力探测与扩展协议格式，未知子类型只读不写，绝不发 COMMAND_2 解绑指令。 */
 final class SonyProtocol {
@@ -43,8 +44,16 @@ final class SonyProtocol {
         return name == null ? "" : name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
+    // Model and retail names listed by Gadgetbridge's Sony device matrix and SonyHeadphonesClient.
+    // These candidates must still complete the MDR handshake and return live feature state.
+    private static final Set<String> ADDITIONAL_MODELS = Set.of(
+            "linkbuds", "wfl900", "linkbudss", "wfsp800n", "wh1000xm2", "whult900n", "ultwear",
+            "wfc500", "wfc510", "wfc710n", "wic100", "wisp600n", "mdrxb950bt");
+
     static boolean matches(String name) {
         String n = normalizeName(name);
+        String model = n.replaceFirst("^(?:le)?(?:sony)?", "");
+        if (ADDITIONAL_MODELS.contains(model)) return true;
         return n.matches("(?:le)?(?:sony)?(wh1000xm[3456]|wf1000xm[3456]|whch720n|wfc700n|wfls900n).*");
     }
 

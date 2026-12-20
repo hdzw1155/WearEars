@@ -19,6 +19,7 @@ final class WireSession implements TwsClient, WireDriver.Port {
     private volatile boolean closed, ending, driverBound, released;
     private volatile RfcommLink rfcomm;
     private GattLink ble;
+    private BlePeerLookup bleLookup;
     private volatile Listener listener;
     private final Listener driverEvents = new Listener() {
         @Override public void onConnected(String deviceName) {
@@ -108,7 +109,12 @@ final class WireSession implements TwsClient, WireDriver.Port {
                     if (pu != null && pu.getUuid() != null) validIds.add(pu.getUuid());
                 }
             }
-            UUID[] ids = validIds.toArray(new UUID[0]);
+            UUID[] services = driver.services(validIds.toArray(new UUID[0]));
+            int[] channels = driver.channels();
+            if (services.length == 0 && channels.length == 0) {
+                driver.openFallback();
+                return;
+            }
             RfcommLink link = new RfcommLink(new AndroidSockets(device), new RfcommLink.Events() {
                 public boolean post(Runnable r) { return enqueue(r); }
                 public void after(Runnable r, long ms) { WireSession.this.after(r, ms); }
@@ -119,7 +125,7 @@ final class WireSession implements TwsClient, WireDriver.Port {
                 public void lost(String reason) { fail(reason); }
             });
             rfcomm = link;
-            if (active()) link.start(driver.services(ids), driver.channels());
+            if (active()) link.start(services, channels);
             else link.close();
         });
     }
@@ -132,13 +138,24 @@ final class WireSession implements TwsClient, WireDriver.Port {
             public void receive(byte[] data) { if (active()) driver.received(data); }
             public void failed(String reason) { fail(reason); }
         }, service, notify, write, delay, driver.bleFragmentDelay(), driver.paceLastBleFragment());
-        ble.open(app, peer, timeout);
+        if (driver.requiresBlePeerScan()) {
+            bleLookup = new BlePeerLookup(actor, driver, peer.getAddress());
+            bleLookup.start(app, target -> {
+                if (!active()) return;
+                if (target == null) fail("Cannot identify the selected headset’s BLE control address");
+                else guarded(() -> ble.open(app, target, timeout, 247));
+            });
+        } else {
+            ble.open(app, peer, timeout);
+        }
     }
     private boolean active() { return !closed && !ending; }
+    public boolean needsBleScan() { return driver.requiresBlePeerScan(); }
     public boolean needsDiscoveryPermission() { return driver.cancelDiscovery(); }
     public boolean privateLink() { return true; }
     public boolean isConnected() { return active() && driver.isConnected(); }
     public int caps() { return driver.caps(); }
+    public boolean refreshByReconnecting() { return driver.refreshByReconnecting(); }
     public int potentialCaps() { return driver.potentialCaps(); }
     public int verifLevel() { return driver.verifLevel(); }
     public String brandName() { return driver.brandName(); }
@@ -162,6 +179,7 @@ final class WireSession implements TwsClient, WireDriver.Port {
     }
     public long millis() { return SystemClock.elapsedRealtime(); }
     public void trace(String tag, String message) { if (Log.isLoggable(tag, Log.DEBUG)) Log.d(tag, message); }
+    @Override public int maxAtomicBleWrite() { return ble == null ? 20 : ble.maxAtomicWrite(); }
     public void send(byte[] data, Runnable flushed) {
         if (!active()) return;
         if (ble != null) ble.send(data, flushed);
@@ -189,6 +207,7 @@ final class WireSession implements TwsClient, WireDriver.Port {
         if (released) return;
         released = true;
         if (rfcomm != null) rfcomm.close();
+        if (bleLookup != null) bleLookup.close();
         if (ble != null) ble.close();
         if (driverBound) driver.onClose();
         if (actor != null) actor.removeCallbacksAndMessages(null);
@@ -201,7 +220,8 @@ final class WireSession implements TwsClient, WireDriver.Port {
     public void queryEqualizer() { driver.queryEqualizer(); }
     public void setNoiseMode(int mode) { changeNoise(mode, () -> { }); }
     public void changeNoise(int mode, Runnable flushed) {
-        if (isConnected() && (caps() & CAP_NOISE) != 0) driver.changeNoise(mode, flushed);
+        if (isConnected() && (caps() & CAP_NOISE) != 0 && Controls.allowsNoise(caps(), mode))
+            driver.changeNoise(mode, flushed);
     }
     public void setSpatial(boolean on) {
         if (isConnected() && (caps() & CAP_SPATIAL) != 0) driver.setSpatial(on);

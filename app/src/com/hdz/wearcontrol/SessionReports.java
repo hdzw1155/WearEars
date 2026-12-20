@@ -12,7 +12,9 @@ final class SessionReports implements Controls.Listener {
         int caps = source.caps(), potential = source.potentialCaps(), evidence = source.verifLevel();
         SoundPreset[] presets = source.equalizerPresets();
         deliver(() -> {
-            if (hub.live()) {
+            // A short-lived socket can already be closed on its worker while its last valid
+            // frame is queued ahead of the disconnect on main. Respect that delivery order.
+            if (hub.links.acceptsReports(source)) {
                 hub.sync(caps, potential, presets, evidence);
                 task.run();
                 hub.pushMeshStateIfHosting();
@@ -40,13 +42,17 @@ final class SessionReports implements Controls.Listener {
         data(() -> {
             DeviceState s = hub.state;
             boolean single = (s.caps & Controls.CAP_BATTERY_SINGLE) != 0;
-            if (!DeviceState.known(left) && (single || !DeviceState.known(right) && !DeviceState.known(box))) return;
-            s.battery(left, right, box, flags);
+            boolean complete = !source.privateLink() && !single;
+            if (!complete && !DeviceState.known(left) && (single || !DeviceState.known(right) && !DeviceState.known(box))) return;
+            if (complete) s.replaceBattery(left, right, box, flags);
+            else s.battery(left, right, box, flags);
             if (single) TileStore.saveBatterySingle(hub.app, left);
-            else TileStore.saveBattery(hub.app, left, right, box, flags);
-            TileStore.noteOk(hub.app); TileStore.push(hub.app);
+            else TileStore.saveBattery(hub.app, left, right, box, flags, complete);
+            boolean hasValue = DeviceState.known(left) || DeviceState.known(right) || DeviceState.known(box);
+            if (hasValue) TileStore.noteOk(hub.app);
+            TileStore.push(hub.app);
             for (ControlHub.UiListener l : hub.views()) l.onBattery(s.left, s.right, s.box, s.charge);
-            hub.transactions.battery(request);
+            if (hasValue) hub.transactions.battery(request);
             hub.onBurstDataReceived();
         });
     }

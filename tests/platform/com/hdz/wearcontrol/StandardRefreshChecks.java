@@ -4,6 +4,9 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothProfile;
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioDeviceInfo;
+import android.os.Build;
+import android.os.Looper;
 import java.util.*;
 
 public final class StandardRefreshChecks {
@@ -17,10 +20,11 @@ public final class StandardRefreshChecks {
         final List<String> connectedNames = new ArrayList<>();
         final List<String> disconnectedReasons = new ArrayList<>();
         final List<String> errors = new ArrayList<>();
+        final List<Integer> readings = new ArrayList<>();
         public void onConnected(String deviceName) { connectedNames.add(deviceName); }
         public void onDisconnected(String reason) { disconnectedReasons.add(reason); }
         public void onError(String msg) { errors.add(msg); }
-        public void onBattery(int left, int right, int box, int chargeFlags) { }
+        public void onBattery(int left, int right, int box, int chargeFlags) { readings.add(left); }
         public void onNoiseMode(int mode) { }
         public void onSpatial(Boolean state) { }
         public void onDeepX(Integer mode) { }
@@ -129,6 +133,75 @@ public final class StandardRefreshChecks {
         client.disconnect();
     }
 
+    private static void api37MediaRouteAndEarlyBattery() {
+        Build.VERSION.SDK_INT = 37;
+        Context ctx = new Context();
+        ctx.audioManager = new android.media.AudioManager();
+        BluetoothDevice peer = new BluetoothDevice("AA:BB:CC:09:BA:33", "Headphones");
+        ctx.bluetoothManager.adapter.bonded.add(peer);
+        // The classic profile services accept binding but never complete it.
+        ctx.audioManager.outputs.add(new AudioDeviceInfo(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                peer.address.toLowerCase(Locale.ROOT)));
+        StandardClient client = new StandardClient();
+        RecordingListener listener = new RecordingListener();
+        client.init(ctx);
+        client.addListener(listener);
+        client.connect(peer);
+        Intent battery = new Intent("android.bluetooth.device.action.BATTERY_LEVEL_CHANGED")
+                .putExtra(BluetoothDevice.EXTRA_DEVICE, peer)
+                .putExtra("android.bluetooth.device.extra.BATTERY_LEVEL", 74);
+        ctx.sendBroadcast(battery);
+        check(!client.isConnected() && listener.readings.isEmpty(), "early battery waits for connection evidence");
+        Looper.getMainLooper().handler().advance(1500);
+        check(client.isConnected() && listener.readings.equals(Collections.singletonList(74)),
+                "matched media route confirms peer and releases early total after profiles time out");
+        client.disconnect();
+
+        List<String> routes = new ArrayList<>();
+        AudioConnections.RouteCallback callback = (peers, complete, routed) -> {
+            check(!complete && peers.isEmpty(), "ambiguous or excluded routes supply no profile evidence");
+            routes.add(routed);
+        };
+        AudioConnections.queryRoutes(ctx, 1 << BluetoothProfile.A2DP, callback);
+        Looper.getMainLooper().handler().advance(1500);
+        ctx.audioManager.outputs.add(new AudioDeviceInfo(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, "11:22:33:44:55:66"));
+        AudioConnections.queryRoutes(ctx, 0, callback);
+        Looper.getMainLooper().handler().advance(1500);
+        ctx.audioManager.outputs.clear();
+        ctx.audioManager.outputs.add(new AudioDeviceInfo(AudioDeviceInfo.TYPE_BLE_HEADSET, "02:00:00:00:00:00"));
+        AudioConnections.queryRoutes(ctx, 0, callback);
+        Looper.getMainLooper().handler().advance(1500);
+        check(routes.equals(Arrays.asList(null, null, null)),
+                "explicit disconnect, multiple targets and redacted BLE address never select a new device");
+        ctx.audioManager.outputs.clear();
+        client.connect(peer);
+        ctx.sendBroadcast(battery);
+        Looper.getMainLooper().handler().advance(1500);
+        ctx.audioManager.outputs.add(new AudioDeviceInfo(AudioDeviceInfo.TYPE_BLE_HEADSET, peer.address));
+        client.refreshPublicProfiles(found -> check(found, "later LE output matches the selected peer"));
+        Looper.getMainLooper().handler().advance(1500);
+        check(listener.readings.size() == 1, "a past unconfirmed reading is discarded before retry");
+        client.disconnect();
+    }
+
+    private static void leCapabilityError() {
+        Context ctx = new Context();
+        ctx.bluetoothManager.adapter.leAudioSupport = android.bluetooth.BluetoothStatusCodes.ERROR_UNKNOWN;
+        android.bluetooth.BluetoothLeAudio le = new android.bluetooth.BluetoothLeAudio();
+        BluetoothDevice peer = new BluetoothDevice();
+        le.connected.add(peer);
+        le.unavailableGroups.add(peer.address);
+        ctx.bluetoothManager.adapter.proxies.put(BluetoothProfile.LE_AUDIO, le);
+        List<BluetoothDevice> seen = new ArrayList<>();
+        AudioConnections.query(ctx, 0, (devices, complete) -> {
+            check(!complete, "unanswered classic profiles remain unknown");
+            seen.addAll(devices);
+        });
+        Looper.getMainLooper().handler().advance(1500);
+        check(seen.equals(Collections.singletonList(peer)),
+                "LE profile still confirms connection when capability and optional group metadata are unavailable");
+    }
+
     public static void main(String[] args) {
         BluetoothDevice peer = new BluetoothDevice();
         List<BluetoothDevice> found = Collections.singletonList(peer);
@@ -171,6 +244,8 @@ public final class StandardRefreshChecks {
 
         aclConnectedWithoutConnectPermission();
         refreshAndAclDisconnect();
+        api37MediaRouteAndEarlyBattery();
+        leCapabilityError();
         System.out.println("PASS " + checks + " standard Bluetooth refresh checks");
     }
 }

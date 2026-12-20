@@ -68,7 +68,6 @@ final class TileLayouts {
     private static final float SEG_H_DP = 30f;
     private static final float SEG_ROW_W_DP = 152f;
     private static final float SEG_ROW_H_DP = 26f;
-    private static final float SEG_CELL_W_DP = 48f;
     private static final float SEG_CELL_H_DP = 26f;
     private static final float SEG_CELL_GAP_DP = 4f;
     private static final float SEG_CELL_RADIUS_DP = 12f;
@@ -104,10 +103,10 @@ final class TileLayouts {
      * 多品牌按能力位裁剪: 单电池设备换成一整块"电量 N%", 没降噪能力就不渲染模式轨
      * (点了也切不动的按钮不如不画), 什么都没连过时只剩名字/时间/打开按钮。
      */
-    static LayoutElementBuilders.Layout build(Context ctx, TileSnapshot s, int tileStyle, TileActions actions) {
+    static LayoutElementBuilders.Layout build(Context ctx, TileSnapshot s, int tileStyle, TileActions actions, float sideDp) {
         boolean supreme = AppPrefs.family(tileStyle) == AppPrefs.STYLE_SUPREME;
         if (supreme) {
-            return buildSupreme(ctx, s, actions);
+            return buildSupreme(ctx, s, actions, sideDp);
         }
         LayoutElementBuilders.Column.Builder col = new LayoutElementBuilders.Column.Builder()
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
@@ -136,97 +135,74 @@ final class TileLayouts {
                 .build();
     }
 
-    /** 至上磁贴: 450x450 全屏无字北方工业/构成主义几何画布 + 五块精确交互热区 */
-    private static LayoutElementBuilders.Layout buildSupreme(Context ctx, TileSnapshot s, TileActions actions) {
-        float density = ctx.getResources().getDisplayMetrics().density;
-        float screenDp = Math.min(240f, Math.max(180f,
-                ctx.getResources().getDisplayMetrics().widthPixels / Math.max(1f, density)));
-        boolean hasNoise = s.hasCapability(TwsClient.CAP_NOISE);
-
-        ModifiersBuilders.Clickable openClick = new ModifiersBuilders.Clickable.Builder()
-                .setId(ID_OPEN)
-                .setOnClick(new ActionBuilders.LaunchAction.Builder()
-                        .setAndroidActivity(new ActionBuilders.AndroidActivity.Builder()
-                                .setClassName(MAIN_ACTIVITY)
-                                .setPackageName(PACKAGE_NAME)
-                                .build())
-                        .build())
-                .build();
-
-        LayoutElementBuilders.Box.Builder root = new LayoutElementBuilders.Box.Builder()
-                .setWidth(DimensionBuilders.expand())
-                .setHeight(DimensionBuilders.expand())
-                .setModifiers(new ModifiersBuilders.Modifiers.Builder()
-                        .setBackground(new ModifiersBuilders.Background.Builder()
-                                .setColor(ColorBuilders.argb(SuprematistTilePainter.COLOR_POSTER_BG))
-                                .build())
-                        .build())
+    /** Keep bitmap and native touch rows in one square even when the host viewport is rectangular. */
+    private static LayoutElementBuilders.Layout buildSupreme(Context ctx, TileSnapshot s, TileActions actions, float sideDp) {
+        float scale = sideDp / SuprematistTilePainter.SIZE;
+        String status = TileState.connectionText(ctx, s);
+        String detail = s.connection == LinkState.CONNECTED && !s.name.isEmpty() ? status + " · " + s.name : status;
+        LayoutElementBuilders.Box statusRow = new LayoutElementBuilders.Box.Builder()
+                .setWidth(DimensionBuilders.dp(338 * scale))
+                .setHeight(DimensionBuilders.dp((SuprematistTilePainter.BATTERY_TOP - SuprematistTilePainter.STATUS_TOP) * scale))
+                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                .addContent(new LayoutElementBuilders.Text.Builder().setText(detail).setMaxLines(1)
+                        .setOverflow(LayoutElementBuilders.TEXT_OVERFLOW_ELLIPSIZE_END)
+                        .setFontStyle(new LayoutElementBuilders.FontStyle.Builder()
+                                .setSize(DimensionBuilders.sp(Math.min(12f, 23 * scale)))
+                                .setColor(ColorBuilders.argb(SuprematistTilePainter.MUTED)).build())
+                        .setModifiers(new ModifiersBuilders.Modifiers.Builder().setSemantics(
+                                new ModifiersBuilders.Semantics.Builder().setContentDescription(
+                                        detail + ", " + TileState.lastSeenText(ctx, s.lastOk)).build()).build())
+                        .build()).build();
+        LayoutElementBuilders.Row.Builder modes = new LayoutElementBuilders.Row.Builder();
+        for (int i = 0; i < SuprematistTilePainter.MODES.length; i++) {
+            int mode = SuprematistTilePainter.MODES[i];
+            boolean enabled = SuprematistTilePainter.modeEnabled(s, i);
+            int label = enabled && s.mode == mode ? SuprematistTilePainter.SELECTED_LABELS[i] : SuprematistTilePainter.MODE_LABELS[i];
+            modes.addContent(supremeTarget(scale, SuprematistTilePainter.MODE_WIDTH,
+                    SuprematistTilePainter.MODE_BOTTOM - SuprematistTilePainter.MODE_TOP,
+                    enabled ? actions.mode(mode) : null, ctx.getString(label)));
+        }
+        ModifiersBuilders.Clickable open = new ModifiersBuilders.Clickable.Builder().setId(ID_OPEN)
+                .setOnClick(new ActionBuilders.LaunchAction.Builder().setAndroidActivity(
+                        new ActionBuilders.AndroidActivity.Builder().setClassName(MAIN_ACTIVITY)
+                                .setPackageName(PACKAGE_NAME).build()).build()).build();
+        LayoutElementBuilders.Column targets = new LayoutElementBuilders.Column.Builder()
+                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                .addContent(gapV(SuprematistTilePainter.STATUS_TOP * scale)).addContent(statusRow)
+                .addContent(supremeTarget(scale, SuprematistTilePainter.SIZE - 2 * SuprematistTilePainter.BATTERY_LEFT,
+                        SuprematistTilePainter.BATTERY_BOTTOM - SuprematistTilePainter.BATTERY_TOP,
+                        actions.mode(-1), dialDescription(ctx, s) + label(ctx, R.string.tile_refresh_hint)))
+                .addContent(gapV((SuprematistTilePainter.MODE_TOP - SuprematistTilePainter.BATTERY_BOTTOM) * scale))
+                .addContent(modes.build())
+                .addContent(gapV((SuprematistTilePainter.OPEN_TOP - SuprematistTilePainter.MODE_BOTTOM) * scale))
+                .addContent(supremeTarget(scale, 190, SuprematistTilePainter.OPEN_BOTTOM - SuprematistTilePainter.OPEN_TOP,
+                        open, ctx.getString(R.string.tile_open))).build();
+        LayoutElementBuilders.Box square = new LayoutElementBuilders.Box.Builder()
+                .setWidth(DimensionBuilders.dp(sideDp)).setHeight(DimensionBuilders.dp(sideDp))
+                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_TOP)
                 .addContent(new LayoutElementBuilders.Image.Builder()
                         .setResourceId(s.pendingMode >= 0 ? TileResources.ID_DIAL_PENDING : TileResources.ID_DIAL)
-                        .setWidth(DimensionBuilders.expand())
-                        .setHeight(DimensionBuilders.expand())
-                        .setContentScaleMode(LayoutElementBuilders.CONTENT_SCALE_MODE_CROP)
-                        .build())
-                .addContent(supremeHitBox(screenDp, 0.34f, 0.38f, 84f, 76f,
-                        actions.mode(-1),
-                        dialDescription(ctx, s) + label(ctx, R.string.tile_refresh_hint)))
-                .addContent(supremeHitBox(screenDp, 0.485f, 0.625f, 32f, 32f,
-                        hasNoise ? actions.mode(TwsClient.MODE_OFF) : null,
-                        ctx.getString(s.mode == TwsClient.MODE_OFF
-                                ? R.string.tile_mode_off_selected : R.string.tile_mode_off)))
-                .addContent(supremeHitBox(screenDp, 0.600f, 0.485f, 32f, 32f,
-                        hasNoise ? actions.mode(TwsClient.MODE_TRANS) : null,
-                        ctx.getString(s.mode == TwsClient.MODE_TRANS
-                                ? R.string.tile_mode_trans_selected : R.string.tile_mode_trans)))
-                .addContent(supremeHitBox(screenDp, 0.715f, 0.345f, 32f, 32f,
-                        hasNoise ? actions.mode(TwsClient.MODE_ANC) : null,
-                        ctx.getString(s.mode == TwsClient.MODE_ANC
-                                ? R.string.tile_mode_anc_selected : R.string.tile_mode_anc)))
-                .addContent(supremeHitBox(screenDp, 0.72f, 0.76f, 88f, 64f,
-                        openClick,
-                        ctx.getString(R.string.tile_open)));
-
-        return new LayoutElementBuilders.Layout.Builder()
-                .setRoot(root.build())
-                .build();
+                        .setWidth(DimensionBuilders.dp(sideDp)).setHeight(DimensionBuilders.dp(sideDp)).build())
+                .addContent(targets).build();
+        return new LayoutElementBuilders.Layout.Builder().setRoot(new LayoutElementBuilders.Box.Builder()
+                .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
+                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setBackground(
+                        new ModifiersBuilders.Background.Builder()
+                                .setColor(ColorBuilders.argb(SuprematistTilePainter.COLOR_POSTER_BG)).build()).build())
+                .addContent(square).build()).build();
     }
 
-    private static LayoutElementBuilders.Column supremeHitBox(float screenDp,
-                                                              float centerNx, float centerNy,
-                                                              float widthDp, float heightDp,
-                                                              ModifiersBuilders.Clickable clickable,
-                                                              String contentDesc) {
-        float leftDp = Math.max(0f, centerNx * screenDp - widthDp / 2f);
-        float topDp = Math.max(0f, centerNy * screenDp - heightDp / 2f);
-        ModifiersBuilders.Modifiers.Builder mod = new ModifiersBuilders.Modifiers.Builder()
-                .setSemantics(new ModifiersBuilders.Semantics.Builder()
-                        .setContentDescription(contentDesc)
-                        .build());
-        if (clickable != null) {
-            mod.setClickable(clickable);
-        }
-        LayoutElementBuilders.Box hit = new LayoutElementBuilders.Box.Builder()
-                .setWidth(DimensionBuilders.dp(widthDp))
-                .setHeight(DimensionBuilders.dp(heightDp))
-                .setModifiers(mod.build())
-                .build();
-        LayoutElementBuilders.Row.Builder row = new LayoutElementBuilders.Row.Builder()
-                .setWidth(DimensionBuilders.expand())
-                .setHeight(DimensionBuilders.dp(heightDp))
-                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER);
-        if (leftDp > 0.5f) {
-            row.addContent(gapH(leftDp));
-        }
-        row.addContent(hit);
-        LayoutElementBuilders.Column.Builder col = new LayoutElementBuilders.Column.Builder()
-                .setWidth(DimensionBuilders.expand())
-                .setHeight(DimensionBuilders.expand())
-                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START);
-        if (topDp > 0.5f) {
-            col.addContent(gapV(topDp));
-        }
-        col.addContent(row.build());
-        return col.build();
+    private static LayoutElementBuilders.Box supremeTarget(float scale, int width, int height,
+                                                           ModifiersBuilders.Clickable click, String description) {
+        ModifiersBuilders.Modifiers.Builder modifiers = new ModifiersBuilders.Modifiers.Builder()
+                .setSemantics(new ModifiersBuilders.Semantics.Builder().setContentDescription(description).build());
+        if (click != null) modifiers.setClickable(click);
+        return new LayoutElementBuilders.Box.Builder().setWidth(DimensionBuilders.dp(width * scale))
+                .setHeight(DimensionBuilders.dp(height * scale)).setModifiers(modifiers.build()).build();
     }
 
     /** 兜底布局: 上面任何一步抛异常时也别让磁贴整块变红, 至少告诉用户点进来 */
@@ -384,7 +360,7 @@ final class TileLayouts {
     /** 读屏用: "左耳 88%，右耳 86%，充电盒 92%"(PNG 里的字读屏读不到, 只能在这里补) */
     private static String dialDescription(Context ctx, TileSnapshot s) {
         if (s.isSingleBattery()) {
-            int pct = TileSnapshot.batteryKnown(s.battTotal) ? s.battTotal : s.battL;
+            int pct = s.singleBatteryLevel();
             StringBuilder sb = new StringBuilder();
             appendBattery(ctx, sb, label(ctx, R.string.label_total), pct,
                     s.charging(TileSnapshot.FLAG_CHARGE_LEFT));
@@ -479,20 +455,22 @@ final class TileLayouts {
 
     // ---- 分段模式轨 ----
 
+    private static final int[] MODE_ORDER = {TwsClient.MODE_OFF, TwsClient.MODE_TRANS, TwsClient.MODE_ANC};
     private static LayoutElementBuilders.Box segmented(Context ctx, TileSnapshot s, int tileStyle, boolean supreme, TileActions actions) {
-        LayoutElementBuilders.Row row = new LayoutElementBuilders.Row.Builder()
+        int[] modes = Controls.visibleNoiseModes(s.caps, MODE_ORDER);
+        float width = (SEG_ROW_W_DP - (modes.length - 1) * SEG_CELL_GAP_DP) / modes.length;
+        LayoutElementBuilders.Row.Builder row = new LayoutElementBuilders.Row.Builder()
                 .setWidth(DimensionBuilders.dp(SEG_ROW_W_DP))
                 .setHeight(DimensionBuilders.dp(SEG_ROW_H_DP))
-                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
-                .addContent(segment(ctx, s, R.drawable.ic_off, TwsClient.MODE_OFF,
-                        R.string.tile_mode_off, R.string.tile_mode_off_selected, tileStyle, supreme, actions))
-                .addContent(gapH(SEG_CELL_GAP_DP))
-                .addContent(segment(ctx, s, R.drawable.ic_trans, TwsClient.MODE_TRANS,
-                        R.string.tile_mode_trans, R.string.tile_mode_trans_selected, tileStyle, supreme, actions))
-                .addContent(gapH(SEG_CELL_GAP_DP))
-                .addContent(segment(ctx, s, R.drawable.ic_anc, TwsClient.MODE_ANC,
-                        R.string.tile_mode_anc, R.string.tile_mode_anc_selected, tileStyle, supreme, actions))
-                .build();
+                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER);
+        for (int i = 0; i < modes.length; i++) {
+            int mode = modes[i];
+            int icon = mode == TwsClient.MODE_OFF ? R.drawable.ic_off : mode == TwsClient.MODE_TRANS ? R.drawable.ic_trans : R.drawable.ic_anc;
+            int label = mode == TwsClient.MODE_OFF ? R.string.tile_mode_off : mode == TwsClient.MODE_TRANS ? R.string.tile_mode_trans : R.string.tile_mode_anc;
+            int selected = mode == TwsClient.MODE_OFF ? R.string.tile_mode_off_selected : mode == TwsClient.MODE_TRANS ? R.string.tile_mode_trans_selected : R.string.tile_mode_anc_selected;
+            if (i != 0) row.addContent(gapH(SEG_CELL_GAP_DP));
+            row.addContent(segment(ctx, s, icon, mode, label, selected, width, tileStyle, supreme, actions));
+        }
 
         return new LayoutElementBuilders.Box.Builder()
                 .setWidth(DimensionBuilders.dp(SEG_W_DP))
@@ -511,7 +489,7 @@ final class TileLayouts {
                                 .setColor(ColorBuilders.argb(borderColor(tileStyle, supreme)))
                                 .build())
                         .build())
-                .addContent(row)
+                .addContent(row.build())
                 .build();
     }
 
@@ -521,7 +499,7 @@ final class TileLayouts {
      */
     private static LayoutElementBuilders.Box segment(Context ctx, TileSnapshot s, int iconRes,
                                                      int target, int labelRes, int selectedLabelRes,
-                                                     int tileStyle, boolean supreme, TileActions actions) {
+                                                     float width, int tileStyle, boolean supreme, TileActions actions) {
         boolean active = s.mode == target;
         ModifiersBuilders.Modifiers.Builder modifiers = new ModifiersBuilders.Modifiers.Builder()
                 .setClickable(actions.mode(target))
@@ -550,7 +528,7 @@ final class TileLayouts {
                 .build();
 
         return new LayoutElementBuilders.Box.Builder()
-                .setWidth(DimensionBuilders.dp(SEG_CELL_W_DP))
+                .setWidth(DimensionBuilders.dp(width))
                 .setHeight(DimensionBuilders.dp(SEG_CELL_H_DP))
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
                 .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)

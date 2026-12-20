@@ -11,7 +11,7 @@ import java.awt.geom.Path2D;
 import java.util.function.Supplier;
 
 enum DesktopIcons {
-    REFRESH, PIN, SETTINGS, CLOSE, BACK, DOWN, ANC, TRANSPARENCY, OFF, BOLT;
+    REFRESH, PIN, SETTINGS, CLOSE, BACK, DOWN, ANC, TRANSPARENCY, OFF, BOLT, HEADPHONES, WAVE, EXPAND, COLLAPSE;
 
     Icon icon(int size, Supplier<Color> color) {
         return new Icon() {
@@ -31,6 +31,30 @@ enum DesktopIcons {
             g.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             g.setColor(color);
             switch (this) {
+                case HEADPHONES:
+                    g.draw(new Arc2D.Float(3, 3, 18, 20, 0, 180, Arc2D.OPEN));
+                    g.drawRoundRect(3, 12, 5, 8, 3, 3);
+                    g.drawRoundRect(16, 12, 5, 8, 3, 3);
+                    break;
+                case WAVE:
+                    g.drawLine(3, 10, 3, 14);
+                    g.drawLine(8, 6, 8, 18);
+                    g.drawLine(13, 3, 13, 21);
+                    g.drawLine(18, 7, 18, 17);
+                    g.drawLine(22, 10, 22, 14);
+                    break;
+                case EXPAND:
+                    g.draw(path(13, 4, 20, 4, 20, 11));
+                    g.draw(path(11, 20, 4, 20, 4, 13));
+                    g.drawLine(20, 4, 14, 10);
+                    g.drawLine(4, 20, 10, 14);
+                    break;
+                case COLLAPSE:
+                    g.draw(path(21, 10, 14, 10, 14, 3));
+                    g.draw(path(3, 14, 10, 14, 10, 21));
+                    g.drawLine(14, 10, 20, 4);
+                    g.drawLine(10, 14, 4, 20);
+                    break;
                 case REFRESH:
                     g.draw(new Arc2D.Float(4, 4, 16, 16, 15, 300, Arc2D.OPEN));
                     g.draw(path(20, 4, 20, 10, 14, 10));

@@ -533,6 +533,7 @@ final class SonyClient extends WireDriver {
 
     /** 可选模块的唯一注册入口，匹配规则与协议实现一起增删。 */
     public static final class Module implements com.hdz.wearcontrol.DriverModule {
+        @Override public boolean identifiesService(UUID service) { return V1.equals(service) || V2.equals(service); }
         @Override public boolean matches(String name) {
             return SonyProtocol.matches(name);
         }

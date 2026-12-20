@@ -24,6 +24,9 @@ final class GattPump {
     private final int gap;
     private final boolean paceTail;
     private boolean ready, closed, inFlight, pacing;
+    private int atomicLimit;
+    void requireAtomicWrites(int limit) { atomicLimit = Math.max(20, Math.min(512, limit)); }
+    int maxAtomicWrite() { return atomicLimit == 0 ? CHUNK : atomicLimit; }
     private final Runnable timeout = () -> abort("GATT write callback timed out");
     private final Runnable resume = () -> { pacing = false; advance(); };
 
@@ -44,7 +47,11 @@ final class GattPump {
             advance();
             return;
         }
-        int end = Math.min(frame.offset + CHUNK, frame.bytes.length);
+        if (atomicLimit > 0 && frame.bytes.length > atomicLimit) {
+            abort("GATT frame exceeds negotiated ATT payload");
+            return;
+        }
+        int end = atomicLimit > 0 ? frame.bytes.length : Math.min(frame.offset + CHUNK, frame.bytes.length);
         byte[] chunk = Arrays.copyOfRange(frame.bytes, frame.offset, end);
         frame.offset = end;
         inFlight = true;

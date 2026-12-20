@@ -1,9 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">WearEars</string>
+    <string name="local_eq_title">Local equalizer [Experimental]</string>
+    <string name="local_eq_hint">Adjusts audio playing on this device.</string>
+    <string name="local_eq_enable">Enable local EQ</string>
+    <string name="local_eq_off">Off</string>
+    <string name="local_eq_waiting">Waiting for Bluetooth playback. Restart playback in a compatible player or preview an audio file.</string>
+    <string name="local_eq_active">Applied to an external player</string>
+    <string name="local_eq_active_preview">Applied to this preview</string>
+    <string name="local_eq_busy">Another effect controls this session</string>
+    <string name="local_eq_unavailable">Equalizer unavailable on this session</string>
+    <string name="local_eq_reset">Reset to flat</string>
+    <string name="local_eq_preview">Preview an audio file</string>
+    <string name="local_eq_stop">Stop preview</string>
+    <string name="local_eq_preview_error">Could not play this audio file</string>
+    <string name="local_eq_pick_error">No audio file picker available on this device</string>
+    <string name="local_eq_headroom">Automatic attenuation %1$d dB</string>
+    <string name="local_eq_band">%1$s   %2$+d dB</string>
+    <string name="local_eq_confirm">Lower the media volume before listening. Changing EQ or switching to a preview may change the perceived volume.</string>
     <string name="status_idle">Not connected</string>
     <string name="status_connecting">Connecting…</string>
     <string name="noise_title">Noise control</string>
+    <string name="tile_supreme_noise">Noise control</string>
     <string name="noise_waiting">Checking noise control support</string>
     <string name="volume_locked">Lowering is allowed. Tap the lock or hold the bar, release, then drag to increase.</string>
     <string name="volume_high_guard">70% volume guard. Release, then tap the lock or hold again to unlock higher volume.</string>
@@ -44,6 +62,7 @@
     <string name="status_refresh_unconfirmed">Could not confirm the refresh. Try again.</string>
     <string name="sub_bt_off_action">Swipe down from the top</string>
     <string name="sub_no_perm_action">Tap to allow</string>
+    <string name="sub_scan_permission_action">Allow Bluetooth scanning to connect to the selected headphones</string>
     <string name="sub_no_device_action">Pair in watch settings</string>
     <string name="status_multiple_devices">Multiple audio devices</string>
     <string name="sub_select_device_action">Select earbuds in app settings</string>
@@ -230,7 +249,19 @@
     <string name="find_buds_ringing_msg">Chime active. Stops automatically in 30s or if worn.</string>
     <string name="find_buds_stop">Stop Ringing</string>
     <string name="firmware_label">Firmware</string>
-    <string name="scope_standard_limit">System Bluetooth (battery only; ANC/EQ need vendor protocol)</string>
+    <string name="spatial_read_only">Reported by the headphones. Change this setting in their companion app.</string>
+    <string name="scope_fast_pair_battery">Fast Pair · left, right and case battery</string>
+    <string name="scope_standard_limit">Standard Bluetooth · battery from Android or the Battery Service</string>
+    <string name="spatial_lab_file">Play a WAV file</string>
+    <string name="spatial_lab_output_unavailable">Playback unavailable. Check the audio output and try again.</string>
+    <string name="spatial_lab_file_error">Choose a 16-bit PCM WAV file with one or two channels at 44.1 or 48 kHz.</string>
+    <string name="lab_track_off">Enable head tracking [Experimental]</string>
+    <string name="lab_track_on">Head tracking active · tap to stop</string>
+    <string name="lab_track_wait">Waiting for head pose · tap to cancel</string>
+    <string name="lab_track_lost">Head pose lost · tap to retry</string>
+    <string name="lab_track_none">Head tracker unavailable · tap to check again</string>
+    <string name="lab_track_center">Face forward and tap to recenter</string>
+    <string name="cta_retry_vendor">Retry earbud controls</string>
     <string name="scope_partial_limit">Partial control (only confirmed features enabled)</string>
     <string name="badge_experimental">EXP</string>
     <string name="exp_first_warn_title">Experimental Feature</string>

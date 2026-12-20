@@ -4,10 +4,16 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class BluetoothGatt {
+    public static final int GATT_SUCCESS = 0;
     public final List<BluetoothGattService> services = new ArrayList<>();
     public final List<byte[]> writes = new ArrayList<>();
     public boolean subscribed, closed, rejectWrite;
+    public BluetoothGattCharacteristic read;
+    public boolean readCharacteristic(BluetoothGattCharacteristic c) { read = c; return true; }
     public byte[] descriptorValue;
+    public int requestedMtu;
+    public boolean acceptMtu = true;
+    public boolean requestMtu(int value) { requestedMtu = value; return acceptMtu; }
     public int discoveries, descriptorStarts, modernWrites, legacyWrites;
     public boolean discoverServices() { discoveries++; return true; }
     public List<BluetoothGattService> getServices() { return services; }

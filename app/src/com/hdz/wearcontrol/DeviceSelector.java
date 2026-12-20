@@ -8,35 +8,40 @@ import java.util.*;
 final class DeviceSelector {
     private static final Set<UUID> AUDIO_SINK_UUIDS = Set.of(
             UUID.fromString("0000110b-0000-1000-8000-00805f9b34fb"), // A2DP Sink
+            UUID.fromString("00001108-0000-1000-8000-00805f9b34fb"), // Headset (HSP)
             UUID.fromString("0000111e-0000-1000-8000-00805f9b34fb"), // HFP
             UUID.fromString("0000184e-0000-1000-8000-00805f9b34fb"), // LE Audio ASCS
-            UUID.fromString("00001850-0000-1000-8000-00805f9b34fb"), // LE Audio PACS
-            UUID.fromString("0000184d-0000-1000-8000-00805f9b34fb")  // LE Audio CSIS
+            UUID.fromString("00001850-0000-1000-8000-00805f9b34fb")  // LE Audio PACS
     );
     interface Callback { void selected(Selection.Result result, BluetoothDevice device); }
 
     static void select(Context ctx, BluetoothAdapter adapter, String pin, Callback callback) {
         if (pin != null && !pin.isEmpty()) {
-            resolve(adapter, pin, Collections.emptyList(), true, callback);
-        } else AudioConnections.query(ctx, 0, (devices, complete) -> resolve(adapter, pin, devices, complete, callback));
+            resolve(adapter, pin, Collections.emptyList(), true, null, callback);
+        } else AudioConnections.queryRoutes(ctx, 0,
+                (devices, complete, routed) -> resolve(adapter, pin, devices, complete, routed, callback));
     }
     private static void resolve(BluetoothAdapter adapter, String pin, List<BluetoothDevice> active,
-                                boolean complete, Callback callback) {
+                                boolean complete, String routed, Callback callback) {
         try {
             Map<String, BluetoothDevice> byAddress = new HashMap<>();
             List<Selection.Peer> peers = new ArrayList<>();
             Set<BluetoothDevice> bonded = adapter.getBondedDevices();
             if (bonded == null) { callback.selected(Selection.Result.INCOMPLETE, null); return; }
             Set<String> activeAddresses = addresses(active);
+            boolean automatic = pin == null || pin.isEmpty();
             for (BluetoothDevice d : bonded) {
                 if (d == null) continue;
+                BluetoothClass deviceClass = d.getBluetoothClass();
+                if (automatic && wristWatch(deviceClass)) continue;
                 String address = d.getAddress();
                 if (address == null || address.isEmpty()) continue;
                 byAddress.put(address, d);
-                peers.add(new Selection.Peer(address, true, phone(d), activeAddresses.contains(address),
-                        DriverRegistry.known(d.getName()), sink(d)));
+                boolean connected = activeAddresses.contains(address);
+                peers.add(new Selection.Peer(address, true, phone(deviceClass), connected,
+                        connected && DriverRegistry.known(d), connected && sink(d, deviceClass)));
             }
-            Selection choice = Selection.choose(pin, complete, peers);
+            Selection choice = Selection.choose(pin, complete, peers, routed);
             callback.selected(choice.result, byAddress.get(choice.address));
         } catch (RuntimeException inaccessible) { callback.selected(Selection.Result.INCOMPLETE, null); }
     }
@@ -52,7 +57,8 @@ final class DeviceSelector {
                 if (d == null) continue;
                 String address = safeAddress(d);
                 if (address.isEmpty() || !seen.add(address)) continue;
-                if (!phone(d) && (activeAddresses.contains(address) || sink(d) || DriverRegistry.known(safeName(d)))) {
+                BluetoothClass deviceClass = d.getBluetoothClass();
+                if (!phone(deviceClass) && (activeAddresses.contains(address) || sink(d, deviceClass) || DriverRegistry.known(d))) {
                     list.add(d);
                 }
             }
@@ -76,16 +82,22 @@ final class DeviceSelector {
             return addr == null ? "" : addr;
         } catch (SecurityException ignored) { return ""; }
     }
-    private static String safeName(BluetoothDevice d) {
-        if (d == null) return null;
-        try { return d.getName(); }
-        catch (SecurityException ignored) { return null; }
-    }
-    private static boolean phone(BluetoothDevice d) {
-        BluetoothClass c = d.getBluetoothClass();
+    private static boolean phone(BluetoothClass c) {
         return c != null && c.getMajorDeviceClass() == BluetoothClass.Device.Major.PHONE;
     }
-    private static boolean sink(BluetoothDevice d) {
+    static boolean wristWatch(BluetoothClass c) {
+        return c != null && c.getDeviceClass() == BluetoothClass.Device.WEARABLE_WRIST_WATCH;
+    }
+    private static boolean sink(BluetoothDevice d, BluetoothClass deviceClass) {
+        if (deviceClass != null) {
+            switch (deviceClass.getDeviceClass()) {
+                case BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES:
+                case BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET:
+                case BluetoothClass.Device.AUDIO_VIDEO_HANDSFREE:
+                    return true;
+                default: break;
+            }
+        }
         ParcelUuid[] ids = d.getUuids();
         if (ids != null) for (ParcelUuid id : ids) if (id != null && AUDIO_SINK_UUIDS.contains(id.getUuid())) return true;
         return false;

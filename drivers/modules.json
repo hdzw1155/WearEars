@@ -7,5 +7,14 @@
   "rose": "RoseLinkClient",
   "nicehck": "NiceHckClient",
   "sony": "SonyClient",
-  "technics": "TechnicsClient"
+  "technics": "TechnicsClient",
+  "samsung": "SamsungBudsClient",
+  "bose": "BoseClient",
+  "soundcore": "SoundcoreClient",
+  "soundpeats": "SoundPeatsClient",
+  "qcy": "QcyClient",
+  "earfun": "EarFunClient",
+  "jbl": "JblClient",
+  "nothing": "NothingClient",
+  "tozo": "TozoClient"
 }

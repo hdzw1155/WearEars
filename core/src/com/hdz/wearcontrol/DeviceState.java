@@ -59,6 +59,12 @@ final class DeviceState {
         }
     }
 
+    void replaceBattery(int left, int right, int box, int charge) {
+        if (!connected) return;
+        this.left = this.right = this.box = this.charge = -1;
+        battery(left, right, box, charge);
+    }
+
     /** 进入手机按需待命态：保留 UI 快照，但强制清空陈旧佩戴状态与当次会话实测确认集。 */
     void enterParked() {
         parked = true;
@@ -81,7 +87,15 @@ final class DeviceState {
     }
 
     boolean hasSyncedData() {
-        return connected && (mode >= 0 || known(left) || known(right) || known(box));
+        return connected && (mode >= 0 || known(left) || known(right) || known(box)
+                || !featureValues.isEmpty());
+    }
+
+    boolean hasInitialReadings() {
+        if (!hasSyncedData()) return false;
+        boolean expectsBattery = (potentialCaps & (Controls.CAP_BATTERY | Controls.CAP_BATTERY_SINGLE)) != 0;
+        boolean expectsMode = (potentialCaps & Controls.CAP_NOISE) != 0;
+        return (!expectsBattery || known(left) || known(right) || known(box)) && (!expectsMode || mode >= 0);
     }
 
     void disconnect() {
@@ -153,6 +167,11 @@ final class DeviceState {
 
     Integer featureValue(FeatureId id) {
         return id == null ? null : featureValues.get(id);
+    }
+
+    boolean hardwareSpatialOn() {
+        Integer mode = featureValue(FeatureId.SPATIAL_AUDIO);
+        return connected && (Boolean.TRUE.equals(spatial) || (mode != null && mode > 0));
     }
 
     int featureRevision(FeatureId id) {

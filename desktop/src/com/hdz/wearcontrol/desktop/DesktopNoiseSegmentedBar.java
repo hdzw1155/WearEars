@@ -34,6 +34,8 @@ final class DesktopNoiseSegmentedBar extends JPanel {
     private final DesktopStrings strings;
     private final IntConsumer onSelect;
     private final Timer spring = new Timer(16, e -> advance());
+    private int[] displayedModes;
+    private int modeSubset = -1;
     private int selected = -1;
     private int focusIndex = -1;
     private double center = -1;
@@ -50,7 +52,7 @@ final class DesktopNoiseSegmentedBar extends JPanel {
         setFocusable(true);
         setPreferredSize(new Dimension(0, theme == DesktopTheme.SUPREME ? 55 : 44));
         getAccessibleContext().setAccessibleName(ui.t("降噪模式", "Noise control"));
-        setState(-1, false);
+        setState(-1, 0);
         addHierarchyListener(e -> {
             if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && !isShowing()) resetMotion();
         });
@@ -61,7 +63,7 @@ final class DesktopNoiseSegmentedBar extends JPanel {
         bind(KeyEvent.VK_LEFT, "left", () -> moveFocus(-1));
         bind(KeyEvent.VK_RIGHT, "right", () -> moveFocus(1));
         bind(KeyEvent.VK_HOME, "first", () -> focusAt(0));
-        bind(KeyEvent.VK_END, "last", () -> focusAt(2));
+        bind(KeyEvent.VK_END, "last", () -> focusAt(displayedModes.length - 1));
         bind(KeyEvent.VK_SPACE, "space", this::activateFocus);
         bind(KeyEvent.VK_ENTER, "enter", this::activateFocus);
 
@@ -79,7 +81,7 @@ final class DesktopNoiseSegmentedBar extends JPanel {
                 dragging = true;
                 spring.stop();
                 velocity = 0;
-                center = clamp(3.0 * e.getX() / Math.max(1, getWidth()) - .5);
+                center = clamp((double) displayedModes.length * e.getX() / Math.max(1, getWidth()) - .5);
                 focusAt(segmentAt(e.getX()));
             }
 
@@ -99,7 +101,17 @@ final class DesktopNoiseSegmentedBar extends JPanel {
         addMouseMotionListener(pointer);
     }
 
-    void setState(int mode, boolean enabled) {
+    void setState(int mode, int caps) {
+        boolean enabled = (caps & Controls.CAP_NOISE) != 0;
+        int subset = enabled ? caps & Controls.NOISE_SUBSET_BITS : 0;
+        boolean changed = modeSubset != subset;
+        if (changed) {
+            int[] order = theme == DesktopTheme.SUPREME ? SUPREME_ORDER : NEO_ORDER;
+            displayedModes = subset == 0 ? order : java.util.Arrays.stream(order)
+                    .filter(m -> Controls.allowsNoise(caps, m)).toArray();
+            modeSubset = subset;
+            focusIndex = -1;
+        }
         int old = selected;
         selected = enabled ? indexOf(mode) : -1;
         setEnabled(enabled);
@@ -107,17 +119,13 @@ final class DesktopNoiseSegmentedBar extends JPanel {
         getAccessibleContext().setAccessibleDescription(enabled
                 ? strings.noise(mode) + " · " + strings.text("方向键选档，回车确认", "Arrow keys to select, Enter to apply")
                 : strings.text("当前耳机未提供降噪控制", "Noise control unavailable"));
-        if (!enabled) resetMotion();
+        if (!enabled || changed) resetMotion();
         else if (old != selected && !dragging) settle();
         repaint();
     }
 
-    private int[] order() {
-        return theme == DesktopTheme.SUPREME ? SUPREME_ORDER : NEO_ORDER;
-    }
-
     private int indexOf(int mode) {
-        int[] order = order();
+        int[] order = displayedModes;
         for (int i = 0; i < order.length; i++) if (order[i] == mode) return i;
         return -1;
     }
@@ -130,10 +138,10 @@ final class DesktopNoiseSegmentedBar extends JPanel {
     }
 
     private int segmentAt(int x) {
-        return (int) clamp(3L * x / Math.max(1, getWidth()));
+        return (int) clamp((long) displayedModes.length * x / Math.max(1, getWidth()));
     }
 
-    private static double clamp(double x) { return Math.max(0, Math.min(2, x)); }
+    private double clamp(double x) { return Math.max(0, Math.min(displayedModes.length - 1, x)); }
 
     private void moveFocus(int steps) {
         int index = focusIndex < 0 ? Math.max(0, selected) : focusIndex;
@@ -146,7 +154,7 @@ final class DesktopNoiseSegmentedBar extends JPanel {
     }
 
     private void activateFocus() {
-        if (focusIndex >= 0 && focusIndex != selected) onSelect.accept(order()[focusIndex]);
+        if (focusIndex >= 0 && focusIndex != selected) onSelect.accept(displayedModes[focusIndex]);
     }
 
     private void settle() {
@@ -193,7 +201,7 @@ final class DesktopNoiseSegmentedBar extends JPanel {
         if (getWidth() < 15 || getHeight() < 15) return;
         Graphics2D g = DesktopUi.graphics(graphics);
         try {
-            float width = getWidth(), height = getHeight(), segment = width / 3f;
+            float width = getWidth(), height = getHeight(), segment = width / displayedModes.length;
             boolean supreme = theme == DesktopTheme.SUPREME;
             if (!supreme) {
                 Shape track = DesktopUi.rounded(.5f, .5f, width - 1, height - 1, 22);
@@ -206,7 +214,7 @@ final class DesktopNoiseSegmentedBar extends JPanel {
                     g.fill(DesktopUi.rounded((float) clamp(center) * segment + 3, 3, segment - 6, height - 6, 20));
                 }
             }
-            int[] modes = order();
+            int[] modes = displayedModes;
             for (int i = 0; i < modes.length; i++) {
                 float x = i * segment;
                 boolean focused = isFocusOwner() && i == (focusIndex < 0 ? Math.max(0, selected) : focusIndex);

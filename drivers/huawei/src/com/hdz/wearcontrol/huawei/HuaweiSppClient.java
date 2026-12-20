@@ -106,13 +106,17 @@ public class HuaweiSppClient extends WireDriver {
         ready();
         queryBattery();
         queryInitialFeatures();
-        schedule(new Runnable() { @Override public void run() { queryNoise(); }}, 250);
+        if (HuaweiProtocol.supportsAnc(connectedName)) {
+            schedule(new Runnable() { @Override public void run() { queryNoise(); }}, 250);
+        }
     }
 
     private void queryInitialFeatures() {
         writeFrame(GROUP_BATTERY, HuaweiProtocol.CMD_DEVICE_INFO, DEVICE_INFO_PARAMS);
-        writeFrame(GROUP_ANC, HuaweiProtocol.CMD_FEATURE_B4, HuaweiProtocol.windQueryParams());
-        writeFrame(GROUP_ANC, HuaweiProtocol.CMD_FEATURE_B4, HuaweiProtocol.spatialQueryParams());
+        if (HuaweiProtocol.supportsAnc(connectedName)) {
+            writeFrame(GROUP_ANC, HuaweiProtocol.CMD_FEATURE_B4, HuaweiProtocol.windQueryParams());
+            writeFrame(GROUP_ANC, HuaweiProtocol.CMD_FEATURE_B4, HuaweiProtocol.spatialQueryParams());
+        }
         writeFrame(GROUP_ANC, HuaweiProtocol.CMD_LOW_LATENCY, LOW_LATENCY_QUERY_PARAMS);
         writeFrame(GROUP_ANC, HuaweiProtocol.CMD_WEAR_READ, WEAR_QUERY_PARAMS);
         writeFrame(GROUP_ANC, HuaweiProtocol.CMD_LIVE_WEAR, LIVE_WEAR_QUERY_PARAMS);
@@ -154,12 +158,13 @@ public class HuaweiSppClient extends WireDriver {
 
     @Override
     public void queryNoise() {
+        if (!HuaweiProtocol.supportsAnc(connectedName)) return;
         writeFrame(GROUP_ANC, CMD_ANC_QUERY, ANC_QUERY_PARAMS);
     }
 
     @Override
     public void changeNoise(int mode, Runnable flushed) {
-        if (!noiseConfirmed) return;
+        if (!HuaweiProtocol.supportsAnc(connectedName) || !noiseConfirmed) return;
         if (mode != MODE_ANC && mode != MODE_OFF && mode != MODE_TRANS) return;
         int wire;
         if (mode == MODE_ANC) wire = 0x01;
@@ -209,14 +214,18 @@ public class HuaweiSppClient extends WireDriver {
             case NOISE_MODE:
             case ANC_LEVEL:
             case TRANS_MODE:
-                queryNoise();
+                if (HuaweiProtocol.supportsAnc(connectedName)) queryNoise();
                 break;
             case WIND_REDUCTION:
-                writeFrame(GROUP_ANC, HuaweiProtocol.CMD_FEATURE_B4, HuaweiProtocol.windQueryParams());
+                if (HuaweiProtocol.supportsAnc(connectedName)) {
+                    writeFrame(GROUP_ANC, HuaweiProtocol.CMD_FEATURE_B4, HuaweiProtocol.windQueryParams());
+                }
                 break;
             case SPATIAL_AUDIO:
             case SPATIAL_SCENE:
-                writeFrame(GROUP_ANC, HuaweiProtocol.CMD_FEATURE_B4, HuaweiProtocol.spatialQueryParams());
+                if (HuaweiProtocol.supportsAnc(connectedName)) {
+                    writeFrame(GROUP_ANC, HuaweiProtocol.CMD_FEATURE_B4, HuaweiProtocol.spatialQueryParams());
+                }
                 break;
             case EQUALIZER:
                 queryEqualizer();
@@ -541,13 +550,14 @@ public class HuaweiSppClient extends WireDriver {
 
     private void parseAncPush(byte[] b, int off, int len) {
         if (!HuaweiProtocol.tlvsValidAndOk(b, off, len)) return;
-        boolean hadAnc = parseAncState(b, off, len);
+        boolean ancSupported = HuaweiProtocol.supportsAnc(connectedName);
+        boolean hadAnc = ancSupported && parseAncState(b, off, len);
         int[] wear = HuaweiProtocol.decodeLiveWear(b, off, len, 8, 9);
         if (wear != null) {
             if (wear[0] >= 0) wearLeft = wear[0];
             if (wear[1] >= 0) wearRight = wear[1];
             publishWearStatus();
-        } else if (!hadAnc) {
+        } else if (ancSupported && !hadAnc) {
             // 耳机按键改了档位但未附带完整 TLV1, 重新查询一次
             queryNoise();
         }
@@ -613,7 +623,8 @@ public class HuaweiSppClient extends WireDriver {
 
     /** ANC 读回应答: TLV1 = [level, mode], mode 在第二字节 */
     private boolean parseAncState(byte[] b, int off, int len) {
-        if (!HuaweiProtocol.tlvsValidAndOk(b, off, len)) return false;
+        if (!HuaweiProtocol.supportsAnc(connectedName)
+                || !HuaweiProtocol.tlvsValidAndOk(b, off, len)) return false;
         int end = off + len;
         int p = off;
         while (p + 2 <= end) {
@@ -716,7 +727,9 @@ public class HuaweiSppClient extends WireDriver {
         return sb.toString();
     }
     @Override public int potentialCaps() {
-        return caps() | CAP_NOISE | (HuaweiSoundProtocol.supportsQuery(connectedName) ? CAP_EQUALIZER : 0);
+        return caps()
+                | (HuaweiProtocol.supportsAnc(connectedName) ? CAP_NOISE : 0)
+                | (HuaweiSoundProtocol.supportsQuery(connectedName) ? CAP_EQUALIZER : 0);
     }
 
     @Override public com.hdz.wearcontrol.SoundPreset[] equalizerPresets() {
@@ -737,7 +750,8 @@ public class HuaweiSppClient extends WireDriver {
             if (name == null) return false;
             String n = name.toLowerCase(java.util.Locale.ROOT);
             return n.contains("freebuds") || n.contains("freeclip") || n.contains("huawei")
-                    || n.contains("honor") || n.contains("华为") || n.contains("荣耀");
+                    || n.contains("honor") || n.contains("eyewear ii")
+                    || n.contains("华为") || n.contains("荣耀");
         }
         @Override public WireDriver create() { return new HuaweiSppClient(); }
     }

@@ -1,0 +1,48 @@
+package com.hdz.wearcontrol;
+
+/** Recorded filter data, including each original master gain. Stage EQ on H3 0.9.1.2;
+ * QcyN65Equalizer.Presets on N65 2.0.13. See QcyChecks for pinned sources. */
+final class QcyEqualizer {
+    private static final String H3_DEFAULT =
+            "01DAFD3700FA00280002DC00B4FB500002F40164004600020807FA00640002F00A2C01500002"
+            + "9411C8008200024C1DFA00780002E803000046000210270000460002F0550000460002";
+
+    private static final String[] N65 = {
+            "0188FA1400B4FB500002A00024FA3C0002EE02D4FE6400025E0138FF640002540B1405500002401F2C012C010210275802960005",
+            "1350FB1400B4FB50000296001EFB280002EE029CFF960002400138FF640002540BB603500002D0076400C80002102758029600057017D4FE2C0102",
+            "0288FA1400ECFA460002A000C0F93C0002EE0238FF6400025E0170FE640002540B1405500002401F2C012C0102102758029600053200D4FE460002",
+            "0388FA1400E0FC460002A00050FB3C0002EE0238FF6400025E0138FF640002540BE803500002401F2C012C01021027900196000532002C01460002",
+            "0488FA1400A8FD460002A0005CF9500002EE02D4FE6400025E0138FF640002540B1405500002401F58022C0102102758029600053C002C01460002",
+            "0588FA1400ECFA460002A000C0F93C0002EE0238FF6400025E0170FE640002540B8403500002401F64002C010210275802960005320038FF460002",
+            "0688FA140070FE500002A000B4FB3C0002EE02D4FE6400025E0138FF640002540B1405500002401F2C012C0102102758029600053200C800460002",
+            "1188FA1400E0FC500002A000B4FB280002EE029CFF6400025E010000640002540B1405500002401F2C012C0102102758029600053200A8FD320002",
+            "1088FA1400D4FE460002A00018FC3C0002EE02B4FB6400025E0138FF640002540BDC05500002401F58022C01021027BC0296000532002C01460002",
+            "0F88FA1400E0FC460002A0005CF9640002EE02A8FD5000025E0150FB3C0002540B2003C80002401F2C012C01021027900196000532002C01460002",
+            "0D88FA1400B4FB460002A000C0F93C0002EE0238FF6400025E0170FE640002540B7805460002401F2C012C01021027580296000532006AFF460002"
+    };
+    private static final byte[][] N65_BY_ID = new byte[0x14][];
+    private static final byte[] H3 = decode(H3_DEFAULT);
+    static {
+        for (String captured : N65) {
+            byte[] raw = decode(captured);
+            N65_BY_ID[raw[0] & 255] = raw;
+        }
+    }
+    private static byte[] decode(String hex) {
+        byte[] raw = new byte[hex.length()/2];
+        for (int i = 0; i < raw.length; i++) raw[i] = (byte) Integer.parseInt(hex.substring(2*i,2*i+2),16);
+        return raw;
+    }
+    static byte[] curve(QcyProtocol.Model model, int id) {
+        byte[] raw = model == QcyProtocol.Model.H3 ? (id == 1 ? H3 : null)
+                : model == QcyProtocol.Model.N65 && id >= 0 && id < N65_BY_ID.length ? N65_BY_ID[id] : null;
+        return raw == null ? null : raw.clone();
+    }
+    static int frameLength(byte[] curve) { return 11 + curve.length; }
+    static byte[] setFrame(int seq, byte[] curve) {
+        int[] payload = new int[2+curve.length];
+        payload[0] = 0x22; payload[1] = curve.length;
+        for (int i=0;i<curve.length;i++) payload[2+i] = curve[i] & 255;
+        return QcyProtocol.request(0xff,seq,payload);
+    }
+}

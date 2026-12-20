@@ -8,6 +8,7 @@ import java.util.UUID;
 public abstract class WireDriver implements Controls {
     public interface Port {
         void send(byte[] bytes, Runnable flushed);
+        default int maxAtomicBleWrite() { return 20; }
         void after(Runnable work, long delay);
         void cancel(Runnable work);
         void useBle(UUID service, UUID notify, UUID write, long delay, long timeout);
@@ -35,6 +36,10 @@ public abstract class WireDriver implements Controls {
 
     protected abstract UUID[] services(UUID[] advertised);
     protected int[] channels() { return new int[0]; }
+    /** Some earbuds expose control on a second, rotating BLE address. */
+    public boolean requiresBlePeerScan() { return false; }
+    public int blePeerManufacturerId() { return -1; }
+    public boolean matchesBlePeer(String audioAddress, int manufacturer, byte[] data) { return false; }
     protected boolean cancelDiscovery() { return false; }
     protected long failureCooldown() { return 0; }
     protected int bleFragmentDelay() { return 0; }
@@ -68,6 +73,7 @@ public abstract class WireDriver implements Controls {
     protected final void openBle(UUID service, UUID notify, UUID write, long delay, long timeout) {
         port.useBle(service, notify, write, delay, timeout);
     }
+    protected final int maxAtomicBleWrite() { return port == null ? 20 : port.maxAtomicBleWrite(); }
     protected final void write(byte[] frame) { writeThen(frame, null); }
     protected final void write(byte[] frame, String trace) {
         if (trace != null) port.trace(logTag(), trace);

@@ -25,7 +25,7 @@ final class TileSnapshot {
     private static final int CHARGE_MASK = 0x07;
     /** 能力位掩码: 只保留磁贴认识的位, 防止驱动瞎塞 */
     private static final int CAPS_MASK = Controls.CAP_NOISE | Controls.CAP_BATTERY
-            | Controls.CAP_SPATIAL | Controls.CAP_DEEPX | Controls.CAP_BATTERY_SINGLE;
+            | Controls.CAP_SPATIAL | Controls.CAP_DEEPX | Controls.CAP_BATTERY_SINGLE | Controls.NOISE_SUBSET_BITS;
 
     /** 耳机名; 从没连过时是默认名 */
     final String name;
@@ -77,9 +77,9 @@ final class TileSnapshot {
         this.battC = saneBattery(battC);
         this.battTotal = saneBattery(battTotal);
         this.chargeFlags = saneChargeFlags(chargeFlags);
-        this.confirmedMode = confirmed >= 0 && confirmed <= 2 ? confirmed : UNKNOWN;
+        this.confirmedMode = Controls.allowsNoise(caps, confirmed) ? confirmed : UNKNOWN;
         long remaining = until - System.currentTimeMillis();
-        this.pendingMode = pending >= 0 && pending <= 2 && (!checkTime || remaining > 0 && remaining <= 12000L) ? pending : UNKNOWN;
+        this.pendingMode = Controls.allowsNoise(caps, pending) && (!checkTime || remaining > 0 && remaining <= 12000L) ? pending : UNKNOWN;
         this.mode = pendingMode >= 0 ? pendingMode : confirmedMode;
         this.caps = caps & CAPS_MASK;
         this.verifLevel = verifLevel;
@@ -109,7 +109,9 @@ final class TileSnapshot {
 
     /** 同设备曾确认的降噪栏在重连期间保留位置；写入权限仍由当前驱动 caps 控制。 */
     static int displayCaps(int previous, int current, int potential) {
-        return current | (previous & potential & Controls.CAP_NOISE);
+        if ((current & Controls.CAP_NOISE) == 0 && (previous & potential & Controls.CAP_NOISE) != 0)
+            return current | Controls.CAP_NOISE | (previous & Controls.NOISE_SUBSET_BITS);
+        return current;
     }
 
     TileSnapshot withoutPending() {
@@ -149,6 +151,10 @@ final class TileSnapshot {
         return (caps & Controls.CAP_BATTERY_SINGLE) != 0;
     }
 
+    int singleBatteryLevel() {
+        return batteryKnown(battTotal) ? battTotal : battL;
+    }
+
     boolean hasCapability(int cap) {
         return (caps & cap) != 0;
     }
@@ -162,7 +168,7 @@ final class TileSnapshot {
      */
     String batteryVersion() {
         if (isSingleBattery()) {
-            return "t" + battTotal;
+            return "t" + singleBatteryLevel();
         }
         return battL + "_" + battR + "_" + battC;
     }

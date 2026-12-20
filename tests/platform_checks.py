@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from build import ANDROID, BUILD, JDK, PACKAGE, javac, run
+from build import ANDROID, BUILD, JDK, PACKAGE, catalog, javac, run
 
 
 def _parse_strings_xml(path):
@@ -82,18 +82,44 @@ def main():
         package_path = Path(*PACKAGE.split("."))
         sources = [ROOT / module / "src" / package_path / (name + ".java")
                    for module, names in (("app", ("GattLink", "TileLedger", "AppPrefs", "StandardClient",
-                                                  "TwsClient", "AudioConnections")),
-                                         ("core", ("GattPump", "Consent", "TileCommand", "StyleChoice",
-                                                   "Controls", "SoundPreset",
+                                                  "TwsClient", "AudioConnections", "StandardBatteryRead",
+                                                  "FastPairBatteryRead", "LocalEqualizer", "BlePeerLookup",
+                                                  "WireSession", "AndroidSockets", "AuditionActivity",
+                                                  "DeviceSelector", "DriverRegistry")),
+                                         ("core", ("GattPump", "Consent", "TileCommand", "StyleChoice", "FastPairBattery",
+                                                   "Controls", "SoundPreset", "LocalEqCurve",
                                                    "FeatureId", "OptionItem", "FeatureDescriptor",
-                                                   "FeatureTransactions")))
+                                                   "FeatureTransactions", "WireDriver", "DriverModule", "RfcommLink",
+                                                   "ProtocolWriter", "Selection")))
                    for name in names]
+        sources.extend((ROOT / "drivers/qcy/src").rglob("*.java"))
+        sources.append(catalog(temp, ["qcy"]))
         # Compile real code against SDK 34 before substituting the Android callbacks at runtime.
         javac(temp, production, sources, [ANDROID])
-        javac(temp, fixtures, (ROOT / "tests/platform").rglob("*.java"), [production, ANDROID])
+        # Exercise the actual connection owner against controllable selection/transport callbacks.
+        strings, _ = _parse_strings_xml(ROOT / "app/res/values/strings.xml")
+        resources = temp / "R.java"
+        resources.write_text("package " + PACKAGE + "; class R { static class string {\n" +
+                             "\n".join(f"static final int {key} = {i};" for i, key in enumerate(strings, 1)) +
+                             "\n}}", encoding="utf-8")
+        owner = ROOT / "app/src" / package_path
+        javac(temp, fixtures, [*(ROOT / "tests/platform").rglob("*.java"), resources, owner / "ConnectionOwner.java",
+                               owner / "BluetoothAccess.java", ROOT / "core/src" / package_path / "Selection.java"],
+              [production, ANDROID])
         cp = os.pathsep.join(map(str, (fixtures, production, ANDROID)))
         run(JDK / "java", "-ea", "-cp", cp, PACKAGE + ".PlatformChecks")
         run(JDK / "java", "-ea", "-cp", cp, PACKAGE + ".StandardRefreshChecks")
+        run(JDK / "java", "-ea", "-cp", cp, PACKAGE + ".StandardBatteryChecks")
+        run(JDK / "java", "-ea", "-cp", cp, PACKAGE + ".LocalEqualizerPlatformChecks")
+        run(JDK / "java", "-ea", "-cp", cp, PACKAGE + ".AuditionActivityChecks")
+        run(JDK / "java", "-ea", "-cp", cp, PACKAGE + ".ConnectionOwnerChecks")
+        # Owner tests simulate WireSession. This suite runs the actual session and QCY driver.
+        ble_tests = temp / "ble"
+        ble_tests.mkdir()
+        javac(temp, ble_tests, sorted((ROOT / "tests/ble").glob("*.java")), [production, fixtures, ANDROID])
+        ble_cp = os.pathsep.join(map(str, (ble_tests, production, fixtures, ANDROID)))
+        run(JDK / "java", "-ea", "-cp", ble_cp, PACKAGE + ".BlePeerChecks")
+        run(JDK / "java", "-ea", "-cp", ble_cp, PACKAGE + ".DeviceSelectorChecks")
 
 
 if __name__ == "__main__":

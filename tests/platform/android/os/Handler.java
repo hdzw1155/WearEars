@@ -8,7 +8,10 @@ public class Handler {
     private static final class Job {
         final long due, order;
         final Runnable work;
-        Job(long due, long order, Runnable work) { this.due = due; this.order = order; this.work = work; }
+        final Object token;
+        Job(long due, long order, Runnable work, Object token) {
+            this.due = due; this.order = order; this.work = work; this.token = token;
+        }
     }
     private final PriorityQueue<Job> jobs = new PriorityQueue<>(
             Comparator.<Job>comparingLong(j -> j.due).thenComparingLong(j -> j.order));
@@ -21,8 +24,22 @@ public class Handler {
     public boolean post(Runnable action) { return postDelayed(action, 0); }
     public boolean postDelayed(Runnable action, long delay) {
         if (delegate != null) return delegate.postDelayed(action, delay);
-        jobs.add(new Job(now + delay, sequence++, action));
+        jobs.add(new Job(now + delay, sequence++, action, null));
         return true;
+    }
+    public boolean postAtFrontOfQueue(Runnable action) {
+        if (delegate != null) return delegate.postAtFrontOfQueue(action);
+        jobs.add(new Job(now, Long.MIN_VALUE + sequence++, action, null));
+        return true;
+    }
+    public boolean postAtTime(Runnable action, Object token, long uptime) {
+        if (delegate != null) return delegate.postAtTime(action, token, uptime);
+        jobs.add(new Job(now + Math.max(0, uptime - SystemClock.uptimeMillis()), sequence++, action, token));
+        return true;
+    }
+    public void removeCallbacksAndMessages(Object token) {
+        if (delegate != null) { delegate.removeCallbacksAndMessages(token); return; }
+        jobs.removeIf(j -> token == null || token == j.token);
     }
     public void removeCallbacks(Runnable action) {
         if (delegate != null) { delegate.removeCallbacks(action); return; }

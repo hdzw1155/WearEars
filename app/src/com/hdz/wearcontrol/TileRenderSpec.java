@@ -12,7 +12,7 @@ final class TileRenderSpec {
                     + s.battL + "~" + s.battR + "~" + s.battC + "~" + s.battTotal + "~" + s.chargeFlags
                     + "~" + s.connection;
         }
-        return "art17~" + style + "~" + lang + "~" + s.caps + "~"
+        return "art18~" + style + "~" + lang + "~" + s.caps + "~"
                 + s.battL + "~" + s.battR + "~" + s.battC + "~" + s.battTotal + "~" + s.chargeFlags
                 + "~" + s.confirmedMode + "~" + s.pendingMode + "~" + s.pendingExpiresAt() + "~" + s.connection;
     }
@@ -36,7 +36,7 @@ final class TileRenderSpec {
                 if (s.isSingleBattery()) return TileResources.buildSingle(localized, s, style, version);
                 return TileResources.build(localized, s, style, version);
             }
-            if (p.length != 13 || !"art17".equals(p[0])) return TileResources.empty(version);
+            if (p.length != 13 || !"art18".equals(p[0])) return TileResources.empty(version);
             int style = Integer.parseInt(p[1]);
             if (style < StyleChoice.SUPREME || style > AppPrefs.STYLE_MAX
                     || AppPrefs.family(style) != AppPrefs.STYLE_SUPREME

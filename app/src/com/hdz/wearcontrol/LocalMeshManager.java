@@ -594,7 +594,7 @@ public final class LocalMeshManager {
                 }
                 switch (frame.type) {
                     case CMD_NOISE:
-                        if (frame.noiseMode >= Controls.MODE_ANC && frame.noiseMode <= Controls.MODE_TRANS) {
+                        if (Controls.allowsNoise(host.snapshot.caps, frame.noiseMode)) {
                             host.sink.onRemoteNoiseMode(frame.noiseMode);
                         }
                         break;
@@ -604,7 +604,8 @@ public final class LocalMeshManager {
                     case CMD_FEATURE:
                         FeatureId id = frame.featureId;
                         // Independent hearing-safety gate before handing off to ControlHub.
-                        if (id != null && id != FeatureId.FIND_MY_BUDS && LocalMeshProtocol.isAllowedRemoteFeature(id)) {
+                        if (id != null && id != FeatureId.FIND_MY_BUDS && LocalMeshProtocol.isAllowedRemoteFeature(id)
+                                && (id != FeatureId.NOISE_MODE || Controls.allowsNoise(host.snapshot.caps, frame.featureValue))) {
                             host.sink.onRemoteFeature(id, frame.featureValue);
                         }
                         break;
@@ -740,8 +741,8 @@ public final class LocalMeshManager {
         return mode == MODE_CLIENT && generation == session.gen;
     }
 
-    public boolean sendNoise(int mode) {
-        if (mode < Controls.MODE_ANC || mode > Controls.MODE_TRANS) return false;
+    public synchronized boolean sendNoise(int mode) {
+        if (clientSession == null || !Controls.allowsNoise(clientSession.caps, mode)) return false;
         return enqueueClientFrame(LocalMeshProtocol.encodeCmdNoise(mode));
     }
 
@@ -751,6 +752,7 @@ public final class LocalMeshManager {
 
     /** Sends a remote feature write to Host. Hard-blocks FIND_MY_BUDS and disallowed features. */
     public boolean sendFeature(FeatureId id, int val) {
+        if (id == FeatureId.NOISE_MODE) return sendNoise(val);
         if (id == null || id == FeatureId.FIND_MY_BUDS || !LocalMeshProtocol.isAllowedRemoteFeature(id)) {
             return false;
         }
@@ -770,6 +772,7 @@ public final class LocalMeshManager {
         final Thread reader;
         Thread writer;
         volatile boolean authed;
+        volatile int caps;
 
         ClientSession(long gen, String ip, int port, String pin, ClientListener listener) {
             this.gen = gen;
@@ -822,6 +825,7 @@ public final class LocalMeshManager {
                 LocalMeshProtocol.Frame frame = LocalMeshProtocol.parseFrame(line);
                 if (frame == null) continue;
                 if (frame.type == LocalMeshProtocol.FrameType.STATE && frame.state != null) {
+                    session.caps = frame.state.caps;
                     postClientEvent(session, () -> session.listener.onClientState(frame.state));
                 } else if (frame.type == LocalMeshProtocol.FrameType.PING) {
                     session.sendQueue.offer(LocalMeshProtocol.encodePong());

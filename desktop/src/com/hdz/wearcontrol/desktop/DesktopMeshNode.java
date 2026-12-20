@@ -163,6 +163,10 @@ public final class DesktopMeshNode {
         return hostClients.size();
     }
 
+    private volatile int remoteCaps;
+
+    int remoteNoiseCaps() { return isClientConnected() ? remoteCaps : 0; }
+
     public boolean isClientConnected() {
         return mode == MODE_CLIENT && clientAuthed;
     }
@@ -683,6 +687,7 @@ public final class DesktopMeshNode {
         int gen = generation.incrementAndGet();
         this.mode = MODE_CLIENT;
         this.clientAuthed = false;
+        remoteCaps = 0;
         BlockingQueue<String> queue = new LinkedBlockingQueue<>(CLIENT_SEND_QUEUE_CAP);
         this.clientSendQueue = queue;
 
@@ -692,9 +697,8 @@ public final class DesktopMeshNode {
         t.start();
     }
 
-    public boolean sendRemoteNoiseMode(int modeVal) {
-        if (!isClientConnected()) return false;
-        if (modeVal < Controls.MODE_ANC || modeVal > Controls.MODE_TRANS) return false;
+    public synchronized boolean sendRemoteNoiseMode(int modeVal) {
+        if (!Controls.canControlNoise(remoteNoiseCaps(), modeVal)) return false;
         return enqueueClientFrame(LocalMeshProtocol.encodeCmdNoise(modeVal));
     }
 
@@ -703,7 +707,8 @@ public final class DesktopMeshNode {
         return enqueueClientFrame(LocalMeshProtocol.encodeCmdRefresh());
     }
 
-    public boolean sendRemoteFeature(FeatureId id, int val) {
+    public synchronized boolean sendRemoteFeature(FeatureId id, int val) {
+        if (id == FeatureId.NOISE_MODE) return sendRemoteNoiseMode(val);
         if (!isClientConnected()) return false;
         if (id == null || id == FeatureId.FIND_MY_BUDS || !LocalMeshProtocol.isAllowedRemoteFeature(id)) {
             return false;
@@ -768,6 +773,10 @@ public final class DesktopMeshNode {
                 LocalMeshProtocol.Frame f = LocalMeshProtocol.parseFrame(line);
                 if (f == null || !currentClient(gen)) continue;
                 if (f.type == LocalMeshProtocol.FrameType.STATE && f.state != null) {
+                    synchronized (this) {
+                        if (!currentClient(gen)) break;
+                        remoteCaps = f.state.connected ? f.state.caps : 0;
+                    }
                     if (listener != null) listener.onClientState(f.state);
                 } else if (f.type == LocalMeshProtocol.FrameType.AUTH_ERR) {
                     disconnectReason = "主机防火墙拒绝访问";

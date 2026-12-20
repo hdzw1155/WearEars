@@ -34,6 +34,7 @@ public final class DesktopPrefs {
     private static final String KEY_START_MINIMIZED = "start_minimized";
     private static final String KEY_AUTO_HIDE = "auto_hide_on_blur";
     private static final String KEY_PINNED = "pinned";
+    private static final String KEY_WIDE_PANEL = "wide_panel";
     private static final String KEY_TRAY_ICON_STYLE = "tray_icon_style";
     private static final String KEY_LOW_BATTERY_ALERT = "low_battery_alert";
     private static final String KEY_GLOBAL_HOTKEYS = "global_hotkeys";
@@ -149,6 +150,7 @@ public final class DesktopPrefs {
     public boolean startMinimized() { return flag(KEY_START_MINIMIZED, false); }
     public boolean autoHideOnBlur() { return flag(KEY_AUTO_HIDE, true); }
     public boolean pinned() { return flag(KEY_PINNED, false); }
+    public boolean widePanel() { return flag(KEY_WIDE_PANEL, false); }
     public String trayIconStyle() { return trayStyle(props.getProperty(KEY_TRAY_ICON_STYLE)); }
     public boolean lowBatteryAlert() { return flag(KEY_LOW_BATTERY_ALERT, true); }
     public boolean globalHotkeys() { return flag(KEY_GLOBAL_HOTKEYS, false); }
@@ -158,6 +160,7 @@ public final class DesktopPrefs {
     public void setStartMinimized(boolean value) { set(KEY_START_MINIMIZED, Boolean.toString(value)); }
     public void setAutoHideOnBlur(boolean value) { set(KEY_AUTO_HIDE, Boolean.toString(value)); }
     public void setPinned(boolean value) { set(KEY_PINNED, Boolean.toString(value)); }
+    public void setWidePanel(boolean value) { set(KEY_WIDE_PANEL, Boolean.toString(value)); }
     public void setTrayIconStyle(String style) { set(KEY_TRAY_ICON_STYLE, trayStyle(style)); }
     public void setLowBatteryAlert(boolean value) { set(KEY_LOW_BATTERY_ALERT, Boolean.toString(value)); }
     public void setGlobalHotkeys(boolean value) { set(KEY_GLOBAL_HOTKEYS, Boolean.toString(value)); }

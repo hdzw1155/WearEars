@@ -27,7 +27,8 @@ public final class PlatformChecks {
         Rig(boolean anyService, boolean indicate) {
             this(anyService, indicate ? 32 : 16, 4);
         }
-        Rig(boolean anyService, int inboundFlags, int outboundFlags) {
+        Rig(boolean anyService, int inboundFlags, int outboundFlags) { this(anyService, inboundFlags, outboundFlags, 0); }
+        Rig(boolean anyService, int inboundFlags, int outboundFlags, int mtu) {
             inbound = new BluetoothGattCharacteristic(NOTIFY, inboundFlags);
             outbound = new BluetoothGattCharacteristic(WRITE, outboundFlags);
             BluetoothGattService unrelated = new BluetoothGattService(WRITE);
@@ -38,7 +39,7 @@ public final class PlatformChecks {
             target.characteristics.put(WRITE, outbound);
             gatt.services.add(target);
             link = new GattLink(actor, this, anyService ? null : SERVICE, NOTIFY, WRITE, 250, 30, true);
-            link.open(new Context(), device, 5000);
+            link.open(new Context(), device, 5000, mtu);
         }
         void discover() {
             link.onConnectionStateChange(gatt, 0, 2);
@@ -63,6 +64,28 @@ public final class PlatformChecks {
 
     private static void platform(int sdk) {
         Build.VERSION.SDK_INT = sdk;
+        for (int path = 0; path < 3; path++) {
+            Rig large = new Rig(false, 16, 4, 247);
+            large.gatt.acceptMtu = path != 2;
+            large.link.onConnectionStateChange(large.gatt, 0, 2);
+            large.actor.advance(0);
+            check(large.gatt.requestedMtu == 247 && large.gatt.discoveries == (path == 2 ? 1 : 0), "MTU before discovery");
+            if (path == 0) large.link.onMtuChanged(large.gatt, 247, 0);
+            large.actor.advance(1200);
+            large.link.onMtuChanged(large.gatt, 23, 1);
+            large.actor.advance(0);
+            check(large.gatt.discoveries == 1, "MTU negotiated, timed out or rejected only discovers once");
+            large.link.onServicesDiscovered(large.gatt, 0);
+            large.actor.advance(0);
+            large.subscribe();
+            large.actor.advance(250);
+            check(large.link.maxAtomicWrite() == (path == 0 ? 244 : 20), "only a negotiated MTU expands a write");
+            large.link.send(new byte[84], null);
+            check(path == 0 ? large.gatt.writes.size() == 1 && large.gatt.writes.get(0).length == 84
+                            : large.gatt.writes.isEmpty() && large.failures == 1,
+                    "QCY EQ reaches the controller in a single write or is rejected in full");
+            large.link.close();
+        }
         Rig r = new Rig(sdk < 33, sdk >= 33);
         r.discover();
         check(r.gatt.subscribed && r.gatt.descriptorStarts == 1 && r.gatt.descriptorValue[0] == (sdk < 33 ? 1 : 2),

@@ -28,7 +28,7 @@ public final class CoreChecks {
         final Clock clock = new Clock();
         BooleanSupplier claim;
         Runnable flushed;
-        boolean publicProfiles;
+        boolean publicProfiles, pushedSnapshot;
         Consumer<Boolean> profileResult;
         int caps = 2, mode = -1, target = -1, reopen, results, writes, reads;
         boolean success, batt, noise, connected = true;
@@ -36,6 +36,7 @@ public final class CoreChecks {
         public int potential() { return publicProfiles ? Controls.CAP_BATTERY_SINGLE : 3; }
         public int confirmed() { return caps; }
         public int mode() { return mode; }
+        public boolean refreshByReconnecting() { return pushedSnapshot; }
         public boolean refreshPublicProfiles(Consumer<Boolean> completed) {
             if (!publicProfiles) return false;
             profileResult = completed;
@@ -124,14 +125,35 @@ public final class CoreChecks {
         Selection.Peer d = new Selection.Peer("D", true, false, true, true, true);
         Selection.Peer phone = new Selection.Peer("P", true, true, true, true, true);
         for (List<Selection.Peer> order : Arrays.asList(Arrays.asList(a,b),Arrays.asList(b,a),Arrays.asList(c,d))) {
-            check(Selection.choose("", true, order).result == Selection.Result.AMBIGUOUS, "equal ranks");
+            check(Selection.choose("", true, order, null).result == Selection.Result.AMBIGUOUS, "equal ranks");
         }
-        check("C".equals(Selection.choose("", true, Arrays.asList(a,phone,c,b)).address), "unique top tier");
-        check("B".equals(Selection.choose("B", false, Arrays.asList(c,b)).address), "pin fixed across partial profiles");
-        check(Selection.choose("P", true, Arrays.asList(c,phone)).result == Selection.Result.PIN_UNAVAILABLE, "exclude phone");
-        check(Selection.choose("", false, Arrays.asList(c)).result == Selection.Result.INCOMPLETE, "incomplete known");
-        check(Selection.choose("", false, Collections.emptyList()).result == Selection.Result.INCOMPLETE, "incomplete empty");
-        check(Selection.choose("", true, Arrays.asList(a)).address.equals("A"), "single unknown");
+        check("C".equals(Selection.choose("", true, Arrays.asList(a,phone,c,b), null).address), "unique top tier");
+        check("B".equals(Selection.choose("B", false, Arrays.asList(c,b), "C").address), "pin overrides route");
+        check(Selection.choose("P", true, Arrays.asList(c,phone), null).result == Selection.Result.PIN_UNAVAILABLE, "exclude phone");
+        check("C".equals(Selection.choose("", false, Arrays.asList(c,phone), null).address),
+                "other profile timing out cannot hide the only possible bonded peer seen online");
+        check(Selection.choose("", false, Arrays.asList(b,c), null).result == Selection.Result.INCOMPLETE,
+                "partial evidence cannot choose between bonded candidates of different ranks");
+        check("B".equals(Selection.choose("", false, Arrays.asList(b,c), "b").address),
+                "exact media route overrides rank even when another profile times out");
+        check(Selection.choose("", false, Collections.emptyList(), null).result == Selection.Result.INCOMPLETE, "incomplete empty");
+        check(Selection.choose("", true, Arrays.asList(a), null).address.equals("A"), "single unknown");
+    }
+    static void pushedRefresh() {
+        Host host = new Host();
+        host.pushedSnapshot = true;
+        Transactions tx = new Transactions(host);
+        tx.begin(-1);
+        check(host.reopen == 1 && host.reads == 0 && tx.busy(), "manual refresh requests a new pushed snapshot");
+        tx.linkEnded();
+        tx.connected();
+        tx.battery(tx.receipt());
+        tx.noise(tx.receipt(), Controls.MODE_TRANS, false);
+        check(host.reopen == 1 && !tx.busy() && host.success, "fresh push settles the original refresh");
+        host.connected = false;
+        tx.begin(-1);
+        tx.connected();
+        check(host.reopen == 1, "refresh while connecting needs no second link");
     }
     static void gatt() {
         Clock clock = new Clock();
@@ -157,8 +179,30 @@ public final class CoreChecks {
         p.acknowledged(true); clock.tick(10000);
         check(result.size() == 2, "late callback cannot resurrect transport");
     }
+    private static void initialReadings() {
+        DeviceState s = new DeviceState();
+        int caps = Controls.CAP_BATTERY | Controls.CAP_NOISE;
+        s.begin("A", "headphones", 0, caps);
+        s.connected = true;
+        check(!s.hasSyncedData() && !s.hasInitialReadings(), "a transport handshake has no readings");
+        s.battery(0, -1, -1, -1);
+        check(s.hasSyncedData() && !s.hasInitialReadings(), "empty left bud is valid while the noise reply is pending");
+        s.mode = Controls.MODE_TRANS;
+        check(s.hasInitialReadings(), "battery and noise mode may arrive in distinct callbacks");
+        s.begin("B", "headphones", 0, Controls.CAP_NOISE);
+        s.connected = true;
+        s.mode = Controls.MODE_ANC;
+        check(s.hasInitialReadings(), "a noise-only driver never waits for a battery it cannot read");
+        s.begin("C", "headphones", 0, Controls.CAP_EQUALIZER);
+        s.connected = true;
+        s.featureValue(FeatureId.EQUALIZER, 0);
+        check(s.hasSyncedData() && s.hasInitialReadings(), "EQ-only drivers retain their confirmed setting");
+        s.disconnect();
+        check(!s.hasSyncedData() && !s.hasInitialReadings(), "disconnected snapshots cannot count as a new reply");
+    }
     public static void main(String[] args) {
-        standardRefresh();
+        initialReadings();
+        standardRefresh(); pushedRefresh();
         selection(); operations(); gatt();
         check(DeviceState.lowComponent(new int[]{255, 0, 17}, 2) == 2, "ignore missing and charging values");
         check(DeviceState.lowComponent(new int[]{-1, 21, 20}, -1) == 2, "20 percent boundary");

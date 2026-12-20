@@ -2,24 +2,26 @@ package com.hdz.wearcontrol;
 
 import android.bluetooth.BluetoothDevice;
 import android.content.Context;
+import android.os.ParcelUuid;
+import java.util.UUID;
 
 /** Every included factory is a typed constructor reference in the generated InstalledDrivers class. */
 final class DriverRegistry {
-    private static DriverModule match(String name) {
-        if (name == null || name.isEmpty()) return null;
-        DriverModule found = null;
-        for (DriverModule module : InstalledDrivers.ALL) {
-            if (module.matches(name)) {
-                if (found != null) return null;
-                found = module;
+    private static DriverModule match(BluetoothDevice device) {
+        if (device == null) return null;
+        UUID[] advertised = null;
+        ParcelUuid[] cache = device.getUuids();
+        if (cache != null) {
+            advertised = new UUID[cache.length];
+            for (int i = 0; i < cache.length; i++) {
+                if (cache[i] != null) advertised[i] = cache[i].getUuid();
             }
         }
-        return found;
+        return DriverModule.resolve(InstalledDrivers.ALL, device.getName(), advertised);
     }
-    static boolean known(String name) { return match(name) != null; }
+    static boolean known(BluetoothDevice device) { return match(device) != null; }
     static TwsClient create(Context app, BluetoothDevice device) {
-        String name = device == null ? null : device.getName();
-        DriverModule module = match(name);
+        DriverModule module = match(device);
         if (module == null) {
             TwsClient client = new StandardClient();
             client.init(app);
@@ -27,7 +29,7 @@ final class DriverRegistry {
         }
         WireSession session = new WireSession(module.create());
         session.init(app);
-        session.prebind(name);
+        session.prebind(device.getName());
         return session;
     }
     private DriverRegistry() { }

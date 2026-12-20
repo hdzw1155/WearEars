@@ -60,8 +60,8 @@ final class TileResources {
             cacheVersion = ver;
         }
         boolean supreme = AppPrefs.family(style) == AppPrefs.STYLE_SUPREME;
-        int imgW = supreme ? SuprematistTilePainter.WIDTH_PX : 444;
-        int imgH = supreme ? SuprematistTilePainter.HEIGHT_PX : 228;
+        int imgW = supreme ? SuprematistTilePainter.SIZE : 444;
+        int imgH = supreme ? SuprematistTilePainter.SIZE : 228;
         ResourceBuilders.Resources.Builder res = new ResourceBuilders.Resources.Builder()
                 .setVersion(requestedVersion)
                 .addIdToImageMapping(ID_DIAL, inline(supreme && s.pendingMode >= 0
@@ -76,7 +76,7 @@ final class TileResources {
     }
 
     /**
-     * 单电池设备的资源表: 至上磁贴复用完整 450x450 北方工业画布, 其余样式放模式图标。
+     * 单电池设备的资源表: 至上磁贴画一条总电量, 其余样式放模式图标。
      */
     static ResourceBuilders.Resources buildSingle(Context ctx, TileSnapshot s, int style, String requestedVersion) {
         if (AppPrefs.family(style) == AppPrefs.STYLE_SUPREME) {

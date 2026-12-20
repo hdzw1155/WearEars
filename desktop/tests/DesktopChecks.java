@@ -70,7 +70,7 @@ public final class DesktopChecks {
             System.out.println("WAKE acknowledged");
             return;
         }
-        checkDriverRegistryAll9Brands();
+        checkDriverRegistryBrands();
         checkBtBridgeDeviceListParsing();
         checkLiveWindowsBluetoothBridge();
         checkDesktopSessionMockRfcomm();
@@ -104,11 +104,10 @@ public final class DesktopChecks {
         }
     }
 
-    /** 1. Verify all 9 brand DriverModules are assembled, match real device names, and instantiate cleanly. */
-    private static void checkDriverRegistryAll9Brands() {
+    /** Verify all modules are assembled, match device names, and instantiate cleanly. */
+    private static void checkDriverRegistryBrands() {
         DesktopDriverRegistry reg = new DesktopDriverRegistry();
         List<BrandModuleEntry> all = reg.allBrands();
-        assertEquals(9, all.size(), "Registry must contain all 9 brands");
 
         String[][] samples = {
                 {"vivo", "vivo TWS Air3 Pro"},
@@ -119,9 +118,23 @@ public final class DesktopChecks {
                 {"rose", "Ceramics MK2"},
                 {"nicehck", "OriG in"},
                 {"sony", "WF-1000XM5"},
-                {"technics", "EAH-AZ80"}
+                {"technics", "EAH-AZ80"},
+                {"samsung", "Galaxy Buds2 Pro (AB12)"},
+                {"bose", "Bose QuietComfort 35 II"},
+                {"soundcore", "Soundcore Life Q30"},
+                {"soundpeats", "SOUNDPEATS H3"},
+                {"qcy", "QCY MeloBuds N65"},
+                {"earfun", "EarFun Air Pro 4"},
+                {"jbl", "JBL Tour Pro 3"},
+                {"nothing", "CMF Buds 2"},
+                {"tozo", "TOZO NC9 Pro"}
         };
+        assertEquals(samples.length, all.size(), "Every included driver must have a sample");
+        assertTrue(reg.resolve("Galaxy Buds3", "samsung") == null, "Manual brand choice cannot cross Galaxy Buds generations");
 
+        for (String brand : List.of("bose", "samsung", "soundcore", "soundpeats", "qcy", "earfun", "jbl", "nothing", "tozo")) {
+            assertTrue(reg.resolve("Unknown headset", brand) == null, brand + " requires a known model");
+        }
         for (String[] pair : samples) {
             String expectedKey = pair[0];
             String devName = pair[1];
@@ -133,6 +146,10 @@ public final class DesktopChecks {
             assertTrue(driver != null, "Driver instantiation for " + devName);
             assertTrue(driver.brandName() != null && !driver.brandName().isEmpty(), "Non-empty brandName for " + expectedKey);
         }
+
+        int qc35 = Controls.CAP_NOISE | Controls.restrictNoiseModes((1 << Controls.MODE_ANC) | (1 << Controls.MODE_OFF));
+        assertEquals(Controls.MODE_OFF, Action.CYCLE_NOISE.noiseMode(Controls.MODE_ANC, qc35), "QC35 skips transparency");
+        assertEquals(-1, Action.NOISE_TRANS.noiseMode(Controls.MODE_ANC, qc35), "QC35 rejects transparency hotkey");
 
         // Manual brand override fallback for unknown/renamed Bluetooth device
         BrandModuleEntry manual = reg.resolve("My Custom Headphones", "sony");
@@ -439,6 +456,7 @@ public final class DesktopChecks {
             assertTrue(!empty.startMinimized(), "Start minimized defaults off");
             assertTrue(empty.autoHideOnBlur(), "Blur dismissal defaults on");
             assertTrue(!empty.pinned(), "Pin defaults off");
+            assertTrue(!empty.widePanel(), "Existing profiles use the compact panel");
             LocalMeshFirewall fw = new LocalMeshFirewall();
             empty.applyToFirewall(fw);
             assertTrue(fw.isEnabled() && fw.isSameSubnetOnly(), "Firewall and subnet restriction default on");
@@ -452,12 +470,14 @@ public final class DesktopChecks {
             legacy.setStartMinimized(true);
             legacy.setAutoHideOnBlur(false);
             legacy.setPinned(true);
+            legacy.setWidePanel(true);
             legacy.rememberConnection("aa:bb:cc:dd:ee:ff", "sony");
             DesktopPrefs saved = new DesktopPrefs(file);
             assertEquals("liquid", saved.uiStyle(), "Appearance survives reload");
             assertEquals("en", saved.language(), "Language survives reload");
             assertTrue(!saved.autoConnect() && saved.startMinimized(), "Startup switches survive reload");
             assertTrue(!saved.autoHideOnBlur() && saved.pinned(), "Tray behavior survives reload");
+            assertTrue(saved.widePanel(), "Expanded panel survives reload");
             assertEquals("AA:BB:CC:DD:EE:FF", saved.lastMac(), "Remembered MAC normalized");
             assertEquals("sony", saved.lastBrand(), "Remembered brand and MAC saved together");
             saved.setUiStyle("invalid");
@@ -597,8 +617,31 @@ public final class DesktopChecks {
 
     private static void checkDpiPaintAndWrapping() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
+            DesktopUi.Stack first = new DesktopUi.Stack(null, 8, 0), second = new DesktopUi.Stack(null, 8, 0);
+            first.add(new javax.swing.JLabel("Left"));
+            second.add(new javax.swing.JLabel("Right"));
+            DesktopUi.CardGrid columns = new DesktopUi.CardGrid(first, second);
+            for (int width : new int[]{320, 730, 380}) {
+                columns.setSize(width, columns.heightFor(width));
+                columns.doLayout();
+                Rectangle left = first.getBounds(), right = second.getBounds();
+                assertTrue(!left.intersects(right) && columns.getBounds().contains(left)
+                        && columns.getBounds().contains(right), "Both pages fit at " + width);
+                assertTrue(width == 730 ? left.y == right.y && right.x > left.x
+                        : left.x == right.x && right.y > left.y, "Desktop reading order at " + width);
+            }
             for (DesktopTheme theme : DesktopTheme.values()) {
                 DesktopUi ui = new DesktopUi(theme, "zh");
+                ui.applyDefaults();
+                javax.swing.JComboBox<String> combo = ui.combo(new javax.swing.JComboBox<>(new String[]{"Test"}));
+                combo.setSize(180, combo.getPreferredSize().height);
+                combo.doLayout();
+                BufferedImage field = new BufferedImage(180, combo.getHeight(), BufferedImage.TYPE_INT_RGB);
+                Graphics2D fieldGraphics = field.createGraphics();
+                combo.printAll(fieldGraphics);
+                fieldGraphics.dispose();
+                assertEquals(theme.track.getRGB(), field.getRGB(110, field.getHeight() / 2),
+                        "Closed combo uses the theme background for " + theme.key);
                 DesktopBatteryPanel battery = new DesktopBatteryPanel(ui);
                 int width = 254;
                 battery.setState(Controls.CAP_BATTERY, 100, 255, 99, 5);
@@ -618,15 +661,30 @@ public final class DesktopChecks {
                     assertTrue((canvas.getRGB(canvas.getWidth() / 4, canvas.getHeight() / 2) >>> 24) != 0,
                             "Battery painted at " + scale + " DPI for " + theme.key);
                 }
-                DesktopNoiseSegmentedBar noise = new DesktopNoiseSegmentedBar(ui, mode -> { });
-                noise.setState(Controls.MODE_ANC, true);
-                noise.setState(Controls.MODE_OFF, false);
+                AtomicInteger selection = new AtomicInteger(-1);
+                DesktopNoiseSegmentedBar noise = new DesktopNoiseSegmentedBar(ui, selection::set);
+                int restricted = Controls.CAP_NOISE | Controls.restrictNoiseModes((1 << Controls.MODE_ANC) | (1 << Controls.MODE_OFF));
+                noise.setState(Controls.MODE_OFF, restricted);
+                noise.getActionMap().get(theme == DesktopTheme.SUPREME ? "last" : "first").actionPerformed(null);
+                noise.getActionMap().get(theme == DesktopTheme.SUPREME ? "left" : "right").actionPerformed(null);
+                noise.getActionMap().get("enter").actionPerformed(null);
+                assertEquals(Controls.MODE_ANC, selection.get(), "Keyboard skips unsupported transparency for " + theme.key);
+                noise.setState(Controls.MODE_ANC, Controls.CAP_NOISE);
+                noise.setState(Controls.MODE_OFF, 0);
                 assertTrue(!noise.isEnabled(), "Noise disabled without support for " + theme.key);
                 SwissDialPanel dial = new SwissDialPanel();
                 dial.applyTheme(ui);
                 assertEquals(theme.page, dial.getBackground(), "Spatial dial follows theme " + theme.key);
             }
             DesktopUi ui = new DesktopUi(DesktopTheme.MINIMAL, "en");
+            DesktopUi.Note status = ui.note("");
+            status.setText("Earbuds connected");
+            status.setSize(180, status.heightFor(180));
+            BufferedImage statusImage = new BufferedImage(180, status.getHeight(), BufferedImage.TYPE_INT_ARGB);
+            Graphics2D statusGraphics = statusImage.createGraphics();
+            status.printAll(statusGraphics);
+            statusGraphics.dispose();
+            assertTrue(status.getSelectionStart() >= 0, "Updated read-only telemetry can be painted");
             JPanel row = ui.row(ui.button("First equalizer preset", () -> { }), ui.button("Second equalizer preset", () -> { }));
             Dimension wide = row.getPreferredSize();
             row.setSize(180, 80);
@@ -648,11 +706,11 @@ public final class DesktopChecks {
                 container.add(battery);
                 container.add(noise);
                 battery.setState(Controls.CAP_BATTERY, 100, 50, 80, 0);
-                noise.setState(Controls.MODE_OFF, true);
+                noise.setState(Controls.MODE_OFF, Controls.CAP_NOISE);
                 assertTrue(!battery.isAnimating() && !noise.isAnimating(), "Detached controls run no timers");
                 container.addNotify();
                 try {
-                    noise.setState(Controls.MODE_ANC, true);
+                    noise.setState(Controls.MODE_ANC, Controls.CAP_NOISE);
                     assertTrue(battery.isAnimating() && noise.isAnimating(), "Visible controls animate");
                     container.setVisible(false);
                     assertTrue(!battery.isAnimating() && !noise.isAnimating(), "Hiding the panel stops both timers");
@@ -925,11 +983,11 @@ public final class DesktopChecks {
         assertEquals(Controls.MODE_TRANS, WindowsHotkeyManager.nextNoiseMode(Controls.MODE_ANC), "Cycle ANC to transparency");
         assertEquals(Controls.MODE_OFF, WindowsHotkeyManager.nextNoiseMode(Controls.MODE_TRANS), "Cycle transparency to off");
         assertEquals(Controls.MODE_ANC, WindowsHotkeyManager.nextNoiseMode(-1), "Cycle unknown to ANC");
-        assertEquals(Controls.MODE_TRANS, Action.CYCLE_NOISE.noiseMode(Controls.MODE_ANC), "Cycle action uses reported mode");
-        assertEquals(Controls.MODE_ANC, Action.NOISE_ANC.noiseMode(-1), "Direct ANC action");
-        assertEquals(Controls.MODE_TRANS, Action.NOISE_TRANS.noiseMode(-1), "Direct transparency action");
-        assertEquals(Controls.MODE_OFF, Action.NOISE_OFF.noiseMode(-1), "Direct off action");
-        assertEquals(-1, Action.TOGGLE_PANEL.noiseMode(-1), "Panel action cannot send a noise command");
+        assertEquals(Controls.MODE_TRANS, Action.CYCLE_NOISE.noiseMode(Controls.MODE_ANC, Controls.CAP_NOISE), "Cycle action uses reported mode");
+        assertEquals(Controls.MODE_ANC, Action.NOISE_ANC.noiseMode(-1, Controls.CAP_NOISE), "Direct ANC action");
+        assertEquals(Controls.MODE_TRANS, Action.NOISE_TRANS.noiseMode(-1, Controls.CAP_NOISE), "Direct transparency action");
+        assertEquals(Controls.MODE_OFF, Action.NOISE_OFF.noiseMode(-1, Controls.CAP_NOISE), "Direct off action");
+        assertEquals(-1, Action.TOGGLE_PANEL.noiseMode(-1, Controls.CAP_NOISE), "Panel action cannot send a noise command");
         checkHotkeyProcessLifecycle();
     }
 

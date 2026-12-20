@@ -1,5 +1,8 @@
 package com.hdz.wearcontrol;
 
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothClass;
+import android.bluetooth.BluetoothManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
@@ -66,7 +69,26 @@ final class TileStore {
                 p.getInt("tile_pending", -1), p.getLong("tile_pending_until", 0L));
     }
 
-    static String deviceAddress(Context ctx) { return AppPrefs.snapshotAddress(ctx); }
+    private static String checkedAutoAddress = "";
+
+    static synchronized String deviceAddress(Context ctx) {
+        String address = AppPrefs.snapshotAddress(ctx);
+        if (address.isEmpty() || address.equals(checkedAutoAddress) || !AppPrefs.deviceAddress(ctx).isEmpty()) return address;
+        // Older automatic selection could remember the paired phone's call-capable wristwatch.
+        try {
+            if (!BluetoothAccess.connect(ctx)) return address;
+            BluetoothManager manager = ctx.getSystemService(BluetoothManager.class);
+            BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+            if (adapter == null || !adapter.isEnabled()) return address;
+            BluetoothClass deviceClass = adapter.getRemoteDevice(address).getBluetoothClass();
+            if (DeviceSelector.wristWatch(deviceClass)) {
+                selectDevice(ctx, "", "", 0, TwsClient.VERIF_UNTESTED);
+                return "";
+            }
+            if (deviceClass != null) checkedAutoAddress = address;
+        } catch (RuntimeException unavailable) { /* No class evidence to discard this snapshot. */ }
+        return address;
+    }
 
     /**
      * {@link #read} 的兜底版: 磁贴服务里读 prefs 万一抛异常, 也要给出一份能渲染的空快照,
@@ -86,11 +108,12 @@ final class TileStore {
 
     /** Quick Settings renders the last observed link state and the confirmed snapshot. */
     static synchronized TileSnapshot readForQuickSettings(Context ctx) {
+        String address = deviceAddress(ctx);
         TileSnapshot snapshot = readOrEmpty(ctx);
         try {
             String pinned = AppPrefs.deviceAddress(ctx);
             boolean connected = prefs(ctx).getBoolean(KEY_QS_CONNECTED, false)
-                    && (pinned.isEmpty() || pinned.equalsIgnoreCase(deviceAddress(ctx)));
+                    && (pinned.isEmpty() || pinned.equalsIgnoreCase(address));
             return snapshot.forConnection(connected ? LinkState.CONNECTED : LinkState.DISCONNECTED);
         } catch (RuntimeException unreadable) {
             return snapshot.forConnection(LinkState.UNKNOWN);
@@ -128,15 +151,21 @@ final class TileStore {
      * @return 电量或充电标志是否发生变化(调用方据此决定是否 push)
      */
     static synchronized boolean saveBattery(Context ctx, int l, int r, int c, int chargeFlags) {
+        return saveBattery(ctx, l, r, c, chargeFlags, false);
+    }
+
+    static synchronized boolean saveBattery(Context ctx, int l, int r, int c, int chargeFlags, boolean complete) {
         int nl = TileSnapshot.saneBattery(l);
         int nr = TileSnapshot.saneBattery(r);
         int nc = TileSnapshot.saneBattery(c);
         int nf = TileSnapshot.saneChargeFlags(chargeFlags);
         SharedPreferences p = prefs(ctx);
-        if (nl < 0) nl = p.getInt(KEY_BATT_L, -1);
-        if (nr < 0) nr = p.getInt(KEY_BATT_R, -1);
-        if (nc < 0) nc = p.getInt(KEY_BATT_C, -1);
-        if (nf < 0) nf = p.getInt(KEY_CHARGE, -1);
+        if (!complete) {
+            if (nl < 0) nl = p.getInt(KEY_BATT_L, -1);
+            if (nr < 0) nr = p.getInt(KEY_BATT_R, -1);
+            if (nc < 0) nc = p.getInt(KEY_BATT_C, -1);
+            if (nf < 0) nf = p.getInt(KEY_CHARGE, -1);
+        }
         if (p.getInt(KEY_BATT_L, TileSnapshot.UNKNOWN) == nl
                 && p.getInt(KEY_BATT_R, TileSnapshot.UNKNOWN) == nr
                 && p.getInt(KEY_BATT_C, TileSnapshot.UNKNOWN) == nc

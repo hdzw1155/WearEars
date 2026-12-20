@@ -41,6 +41,12 @@ public final class ProtocolChecks {
                 Controls.CAP_BATTERY | Controls.CAP_NOISE, Controls.MODE_ANC, 1L, LinkState.CONNECTED);
         check(resource.pendingMode == Controls.MODE_ANC, "late resource request must restore issued pending image");
         check(resource.withoutPending().mode == Controls.MODE_OFF, "timeline fallback has a distinct confirmed image");
+        TileSnapshot legacySingle = TileSnapshot.forResources(39, -1, -1, -1, -1, -1,
+                Controls.CAP_BATTERY_SINGLE, -1, 0, LinkState.CONNECTED);
+        check(legacySingle.singleBatteryLevel() == 39 && legacySingle.batteryVersion().equals("t39"),
+                "a legacy total in the left channel invalidates the single-battery bitmap cache");
+        check(legacySingle.forConnection(LinkState.DISCONNECTED).singleBatteryLevel() == -1,
+                "mask the legacy total while disconnected");
         check(TileSnapshot.forResources(50, 60, 70, -1, 0, Controls.MODE_OFF,
                 Controls.CAP_BATTERY, Controls.MODE_ANC, 1L, LinkState.DISCONNECTED).battL == -1,
                 "resource restoration cannot light offline battery or pending state");

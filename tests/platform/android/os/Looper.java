@@ -7,7 +7,7 @@ public final class Looper {
 
     private final Handler handler = new Handler();
 
-    private Looper() { }
+    Looper() { }
 
     public static Looper getMainLooper() { return MAIN; }
     public static Looper myLooper() {

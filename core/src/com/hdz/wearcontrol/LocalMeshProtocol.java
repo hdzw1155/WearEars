@@ -75,12 +75,14 @@ public final class LocalMeshProtocol {
             this.connected = connected;
             this.parked = parked;
             this.caps = caps;
-            this.mode = (mode >= -1 && mode <= Controls.MODE_TRANS) ? mode : -1;
+            this.mode = Controls.allowsNoise(caps, mode) ? mode : -1;
             this.left = left;
             this.right = right;
             this.box = box;
             this.charge = charge;
-            this.ancLevel = ancLevel;
+            // The original LAN frame carries a single index, without vendor level labels or choices.
+            // Hosts with restricted noise modes can have noncontiguous levels (QC35) or 11 steps (NC700).
+            this.ancLevel = (caps & Controls.NOISE_SUBSET_BITS) == 0 ? ancLevel : -1;
             this.windVal = windVal;
             this.eqVal = eqVal;
             this.spatialVal = spatialVal;
@@ -91,20 +93,52 @@ public final class LocalMeshProtocol {
             return new StateSnapshot(false, false, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, "");
         }
 
+        private static boolean legacyPresets(OptionItem[] declared) {
+            SoundPreset[] vivo = SoundPreset.vivo();
+            if (declared.length != vivo.length) return false;
+            for (int i = 0; i < declared.length; i++) {
+                if (declared[i].id != vivo[i].id || !vivo[i].english.equals(declared[i].english)) return false;
+            }
+            return true;
+        }
+
         public static StateSnapshot fromDeviceState(DeviceState s, boolean live) {
             if (s == null) return disconnected();
             boolean conn = s.connected && (live || s.parked);
             boolean pk = conn && (s.parked || !live);
             Integer anc = s.featureValue(FeatureId.ANC_LEVEL);
+            FeatureDescriptor levels = s.featureSpec(FeatureId.ANC_LEVEL);
+            if (levels != null && anc != null) {
+                // The legacy remote provides 0/1/2 (mild/balanced/deep) and optionally adaptive at 3.
+                if (levels.options.length < 3 || levels.options.length > 4) anc = null;
+                for (OptionItem option : levels.options) {
+                    if (option.id < 0 || option.id > 3 || (option.id == 3 && option.role != OptionItem.ROLE_ADAPTIVE)) anc = null;
+                }
+            }
+            int sharedCaps = s.caps;
             Integer wind = s.featureValue(FeatureId.WIND_REDUCTION);
             Integer eq = s.featureValue(FeatureId.EQUALIZER);
             if (eq == null) eq = s.equalizer;
+            // Legacy clients always render the vivo preset table for a nonnegative index.
+            FeatureDescriptor eqSpec = s.featureSpec(FeatureId.EQUALIZER);
+            OptionItem[] presets = eqSpec != null && eqSpec.options.length > 0
+                    ? eqSpec.options : OptionItem.fromPresets(s.presets);
+            if ((eqSpec != null && eqSpec.kind == FeatureDescriptor.Kind.READ_ONLY)
+                    || (presets.length > 0 && !legacyPresets(presets))) {
+                sharedCaps &= ~(Controls.CAP_EQUALIZER | Controls.CAP_DEEPX);
+                eq = null;
+            }
             Integer sp = s.featureValue(FeatureId.SPATIAL_AUDIO);
             int spatialVal = sp != null ? sp.intValue() : (s.spatial == null ? -1 : (s.spatial ? 1 : 0));
+            FeatureDescriptor spatialSpec = s.featureSpec(FeatureId.SPATIAL_AUDIO);
+            if (spatialSpec != null && spatialSpec.kind == FeatureDescriptor.Kind.READ_ONLY) {
+                spatialVal = -1;
+                sharedCaps &= ~Controls.CAP_SPATIAL;
+            }
             return new StateSnapshot(
                     conn,
                     pk,
-                    conn ? s.caps : 0,
+                    conn ? sharedCaps : 0,
                     conn ? s.mode : -1,
                     conn ? s.left : -1,
                     conn ? s.right : -1,

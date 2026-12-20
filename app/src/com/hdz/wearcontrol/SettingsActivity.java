@@ -81,6 +81,9 @@ public class SettingsActivity extends Activity {
             @Override public void onClick(View view) { chooseDevice(); }
         });
         bindPhoneConnMode(R.id.conn_mode_burst, true);
+        findViewById(R.id.settings_eq).setOnClickListener(v ->
+                startActivity(new Intent(this, LocalEqActivity.class)));
+        findViewById(R.id.settings_lab).setOnClickListener(v -> startActivity(SpatialLabActivity.intent(this)));
         bindPhoneConnMode(R.id.conn_mode_keep, false);
         bindHostForm(R.id.form_auto, HostFormLogic.FORM_AUTO);
         bindHostForm(R.id.form_watch, HostFormLogic.FORM_WATCH);
@@ -342,6 +345,8 @@ public class SettingsActivity extends Activity {
 
         boolean volume = AppPrefs.showVolume(this);
         setChoice(R.id.volume_choice, volume, day, style);
+        setChoice(R.id.settings_eq, false, day, style);
+        setChoice(R.id.settings_lab, false, day, style);
         ((TextView) findViewById(R.id.volume_choice)).setText(
                 volume ? R.string.settings_volume_hide : R.string.settings_volume_show);
         setChoice(R.id.device_choice, !AppPrefs.deviceAddress(this).isEmpty(), day, style);

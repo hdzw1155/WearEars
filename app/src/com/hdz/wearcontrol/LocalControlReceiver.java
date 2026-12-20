@@ -40,7 +40,7 @@ public class LocalControlReceiver extends BroadcastReceiver {
             if (mode < Controls.MODE_ANC || mode > Controls.MODE_TRANS) return;
             runOnMain(hub, () -> hub.perform(mode));
         } else if (ACTION_CYCLE_NOISE.equals(action)) {
-            runOnMain(hub, () -> hub.perform(nextNoiseMode(hub.mode())));
+            runOnMain(hub, () -> hub.perform(nextNoiseMode(hub.mode(), hub.confirmed())));
         } else if (ACTION_REFRESH.equals(action)) {
             runOnMain(hub, () -> hub.perform(-1));
         }
@@ -65,10 +65,16 @@ public class LocalControlReceiver extends BroadcastReceiver {
     }
 
     static int nextNoiseMode(int current) {
-        if (current < Controls.MODE_ANC || current > Controls.MODE_TRANS) {
-            return Controls.MODE_ANC;
+        return nextNoiseMode(current, 0);
+    }
+
+    static int nextNoiseMode(int current, int caps) {
+        int candidate = current >= Controls.MODE_ANC && current <= Controls.MODE_TRANS ? current : -1;
+        for (int i = 0; i < 3; i++) {
+            candidate = (candidate + 1) % 3;
+            if (Controls.allowsNoise(caps, candidate)) return candidate;
         }
-        return (current + 1) % 3;
+        return current;
     }
 
     private static void runOnMain(ControlHub hub, Runnable action) {

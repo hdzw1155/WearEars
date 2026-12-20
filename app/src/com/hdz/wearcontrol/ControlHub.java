@@ -3,6 +3,7 @@ package com.hdz.wearcontrol;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import java.util.ArrayList;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -36,6 +37,8 @@ final class ControlHub implements ConnectionOwner.Host, Transactions.Host, Featu
     private static final long BURST_INITIAL_IDLE_MS = 1800L;
     private static final long BURST_SYNCED_IDLE_MS = 900L;
     private static final long BURST_ACTION_IDLE_MS = 450L;
+    private static final long FIRST_READ_TIMEOUT_MS = 6000L;
+    private long firstReadDeadline;
     private final Runnable burstPark = this::maybeParkForBurst;
     private Runnable deferredReset;
     private String tileAddress;
@@ -49,6 +52,8 @@ final class ControlHub implements ConnectionOwner.Host, Transactions.Host, Featu
     int verifLevel() { return evidence; }
     String driverBrand() { return driverBrand; }
     String connectionStage() { return links.connectionStage(); }
+    boolean standardFallbackLive() { return links.standardFallbackLive(); }
+    boolean retryManufacturer() { return links.retryManufacturer(); }
     boolean isConnected() { return links.live() || (state.connected && state.parked); }
     boolean isBurstMode() {
         return DeviceForm.isPhone(app, AppPrefs.hostFormOverride(app)) && AppPrefs.phoneBurstMode(app);
@@ -135,6 +140,7 @@ final class ControlHub implements ConnectionOwner.Host, Transactions.Host, Featu
         return isBurstMode() && state.hasSyncedData()
                 && !transactions.busy() && !featureTx.busy() && !featureTx.isFindBudsRinging();
     }
+    @Override public boolean hasSyncedData() { return state.hasSyncedData(); }
     void connectionModeChanged() {
         main.removeCallbacks(burstPark);
         if (isBurstMode()) {
@@ -176,6 +182,10 @@ final class ControlHub implements ConnectionOwner.Host, Transactions.Host, Featu
                 || (featureTx.busy(FeatureId.FIND_MY_BUDS) && featureTx.pending(FeatureId.FIND_MY_BUDS) == 0);
     }
     public boolean foreground() { return !observers.isEmpty(); }
+    @Override public boolean canTryStandard() {
+        return foreground() && tileAddress == null && (!transactions.busy() || transactions.pending() < 0)
+                && !featureTx.busy() && !featureTx.isFindBudsRinging();
+    }
     public String expectedAddress() { return tileAddress; }
     public Controls.Listener bind(TwsClient source, String address, String name, boolean wakingFromPark) {
         if (wakingFromPark && state.parked && address != null && address.equalsIgnoreCase(state.address)) {
@@ -194,6 +204,7 @@ final class ControlHub implements ConnectionOwner.Host, Transactions.Host, Featu
     }
     void ready(TwsClient s, String name) {
         links.connected();
+        firstReadDeadline = SystemClock.elapsedRealtime() + FIRST_READ_TIMEOUT_MS;
         state.connected = true;
         state.parked = false;
         state.limitation = s.privateLink() ? "" : "standard";
@@ -226,11 +237,15 @@ final class ControlHub implements ConnectionOwner.Host, Transactions.Host, Featu
         main.removeCallbacks(burstPark);
         if (!isBurstMode() || !links.activePrivateLink()) return;
         if (transactions.busy() || featureTx.busy() || featureTx.isFindBudsRinging()) return;
+        // Individual battery, mode and feature packets can arrive on different Bluetooth callbacks.
+        // Give the missing primary readings one bounded window, even if another report repeats.
+        if (!state.hasInitialReadings()) delayMs = Math.max(0L, firstReadDeadline - SystemClock.elapsedRealtime());
         main.postDelayed(burstPark, delayMs);
     }
     private void maybeParkForBurst() {
         if (!isBurstMode() || !links.activePrivateLink()) return;
         if (transactions.busy() || featureTx.busy() || featureTx.isFindBudsRinging()) return;
+        if (!state.hasSyncedData() && links.tryStandardAfterEmptySync()) return;
         links.park();
     }
     void sync(int caps, int potential, SoundPreset[] presets, int level) {
@@ -260,6 +275,7 @@ final class ControlHub implements ConnectionOwner.Host, Transactions.Host, Featu
     public int confirmed() { return state.caps; }
     public int mode() { return state.mode; }
     public boolean refreshPublicProfiles(Consumer<Boolean> completed) { return links.refreshPublicProfiles(completed); }
+    public boolean refreshByReconnecting() { return links.refreshByReconnecting(); }
     public void read(boolean battery, boolean noise) {
         links.command(s -> {
             if (battery && (s.potentialCaps() & (Controls.CAP_BATTERY | Controls.CAP_BATTERY_SINGLE)) != 0) s.queryBattery();
@@ -269,7 +285,7 @@ final class ControlHub implements ConnectionOwner.Host, Transactions.Host, Featu
     public void write(int mode, BooleanSupplier claim, Runnable flushed) {
         Runnable abort = () -> transactions.abortQueued(claim);
         links.command(s -> {
-            if ((s.caps() & Controls.CAP_NOISE) == 0) {
+            if ((s.caps() & Controls.CAP_NOISE) == 0 || !Controls.allowsNoise(s.caps(), mode)) {
                 main.post(abort);
                 return;
             }
@@ -277,7 +293,7 @@ final class ControlHub implements ConnectionOwner.Host, Transactions.Host, Featu
             s.changeNoise(mode, flushed);
         }, abort);
     }
-    public void reopen() { links.reset(); links.ensure(); }
+    public void reopen() { links.reopenCurrent(); }
     public void later(Runnable work, long delay) { main.postDelayed(work, delay); }
     public void cancel(Runnable work) { if (work != null) main.removeCallbacks(work); }
     public void changed(int target, boolean active, boolean success) {

@@ -62,7 +62,7 @@ final class DesktopTrayManager implements AutoCloseable {
     private String iconStyle = DesktopPrefs.TRAY_HEADSET;
     private int iconPercent = -1;
     private boolean iconCharging;
-    private boolean noiseAvailable;
+    private int noiseCaps;
 
     DesktopTrayManager(JFrame frame, Consumer<Point> togglePanel, Runnable refresh, IntConsumer noise,
                        Runnable settings, Runnable exit, Runnable onMenuBlur, Consumer<String> trace) {
@@ -118,9 +118,9 @@ final class DesktopTrayManager implements AutoCloseable {
     boolean menuOpen() { return menu != null && menu.isShowing(); }
 
     void update(DesktopUi ui, DesktopSession.ConnectionPhase phase, StateSnapshotView state,
-                boolean canControlNoise, String style) {
+                int noiseCaps, String style) {
         this.ui = ui;
-        noiseAvailable = canControlNoise;
+        this.noiseCaps = noiseCaps;
         if (icon == null) return;
         String tooltip = ui.strings.tooltip(phase, state);
         if (!tooltip.equals(icon.getToolTip())) icon.setToolTip(tooltip);
@@ -191,9 +191,9 @@ final class DesktopTrayManager implements AutoCloseable {
         list.add(menuItem(frame.isVisible() ? ui.t("隐藏面板", "Hide panel") : ui.t("打开面板", "Open panel"),
                 true, () -> togglePanel.accept(point)));
         list.add(menuItem(ui.t("刷新电量", "Refresh battery"), true, refresh));
-        list.add(menuItem(ui.t("降噪 (ANC)", "Noise cancellation (ANC)"), noiseAvailable, () -> noise.accept(Controls.MODE_ANC)));
-        list.add(menuItem(ui.t("通透 (TRANS)", "Transparency (TRANS)"), noiseAvailable, () -> noise.accept(Controls.MODE_TRANS)));
-        list.add(menuItem(ui.t("关闭 (OFF)", "Off (OFF)"), noiseAvailable, () -> noise.accept(Controls.MODE_OFF)));
+        list.add(menuItem(ui.t("降噪 (ANC)", "Noise cancellation (ANC)"), Controls.canControlNoise(noiseCaps, Controls.MODE_ANC), () -> noise.accept(Controls.MODE_ANC)));
+        list.add(menuItem(ui.t("通透 (TRANS)", "Transparency (TRANS)"), Controls.canControlNoise(noiseCaps, Controls.MODE_TRANS), () -> noise.accept(Controls.MODE_TRANS)));
+        list.add(menuItem(ui.t("关闭 (OFF)", "Off (OFF)"), Controls.canControlNoise(noiseCaps, Controls.MODE_OFF), () -> noise.accept(Controls.MODE_OFF)));
         list.add(menuItem(ui.t("设置…", "Settings…"), true, settings));
         list.add(menuItem(ui.t("退出 WearEars", "Exit WearEars"), true, exit));
         int width = 230;
@@ -257,6 +257,15 @@ final class DesktopTrayManager implements AutoCloseable {
         int w = Math.min(width, work.width - 2 * marginX);
         int h = Math.min(height, work.height - 2 * marginY);
         return new Rectangle(work.x + work.width - w - marginX, work.y + work.height - h - marginY, w, h);
+    }
+
+    static Rectangle resizedBounds(Rectangle current, int width, int height) {
+        Point center = new Point(current.x + current.width / 2, current.y + current.height / 2);
+        Rectangle work = workArea(center);
+        Rectangle resized = anchor(work, width, height);
+        resized.x = Math.max(work.x, Math.min(resized.x, current.x + current.width - resized.width));
+        resized.y = Math.max(work.y, Math.min(resized.y, current.y));
+        return resized;
     }
 
     private static Rectangle workArea(Point near) {

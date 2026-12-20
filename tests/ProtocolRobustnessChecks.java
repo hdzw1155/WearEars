@@ -61,6 +61,8 @@ public final class ProtocolRobustnessChecks {
         final int[] levels;
         final int mode;
         final byte[][] lengthHeaders;
+        boolean datagrams;
+        WireFixture datagrams() { datagrams = true; return this; }
 
         WireFixture(String name, byte[] hello, long readyAt, byte[] battery, byte[] noise,
                     int[] levels, int mode, String shortHeader, String longHeader) {
@@ -108,7 +110,31 @@ public final class ProtocolRobustnessChecks {
                     new int[]{50, 60, 255, 1}, MODE_ANC, "3E0C00000000003C", "3E0C000000FFFF3C"),
             new WireFixture("Technics EAH-AZ80", EMPTY, 0,
                     hex("055D0500D60C000164"), hex("055B06000A0000026432"),
-                    new int[]{100, 255, 255, -1}, MODE_TRANS, "055B0000", "055BFFFF"));
+                    new int[]{100, 255, 255, -1}, MODE_TRANS, "055B0000", "055BFFFF"),
+            // Samsung's extended report contains both battery and mode. A manager packet is ignored as input.
+            new WireFixture("Galaxy Buds2", EMPTY, 0, SamsungChecks.capture(false), SamsungProtocol.managerInfo(),
+                    new int[]{100, 100, 51, 0}, MODE_ANC, "FD0000", "FDFFFF"),
+            new WireFixture("Bose QuietComfort 35 II", hex("00010305312E302E340003030340200100050305312E302E34"), 0,
+                    hex("0202030146"), hex("01060302010B"), new int[]{70,255,255,-1}, MODE_ANC,
+                    "00000000", "000000FF" + "00".repeat(255)),
+            new WireFixture("Soundcore Life Q30", EMPTY, 0, SoundcoreChecks.q30Capture(),
+                    hex("09FF00000106810A009A"), new int[]{20,255,255,0}, MODE_ANC, "09FF00000101010000", "09FF0000010101FFFF"),
+            new WireFixture("SOUNDPEATS H3", hex("FF030013000A83090053355F32303235303630355F56302E342E39"), 600,
+                    hex("FF030002000A83060064"), hex("FF030002000A83100002"),
+                    new int[]{100,255,255,-1}, MODE_TRANS, "FF030000000A8306", "FF0300FF000A8306"),
+            new WireFixture("EarFun Air Pro 4", hex("FF03001B000A83090054573630302D333039315F32303235303931395F76302E342E31"), 0,
+                    hex("FF030002000A83060064"), hex("FF030002000A83150001"), new int[]{100,255,255,-1}, MODE_ANC,
+                    "FF030000000A8306", "FF0300FF000A8306"),
+            new WireFixture("QCY MeloBuds N65", hex("FEDCBA00FF00070023300302000DEF"), 0,
+                    hex("FEDCBA00FF000700242F03646464EF"), hex("FEDCBA80FF0006181703020000EF"),
+                    new int[]{100,100,100,0}, MODE_OFF, "FEDCBA00FF0000", "FEDCBA00FFFFFF"),
+            new WireFixture("JBL Tour Pro 3", EMPTY, 0, EMPTY, hex("055B0900010905000001040000"),
+                    null, MODE_ANC, "055B0000", "055BFFFF"),
+            new WireFixture("CMF Buds 2", EMPTY, 0, hex("556001074005000102026403643289"),
+                    hex("5560011E40060001010500020100B62A"), new int[]{100,100,255,0}, MODE_OFF,
+                    "5560010740000001", "5560010740FFFF01"),
+            new WireFixture("TOZO NC9 Pro", EMPTY, 0, hex("0002026464C8"), hex("0030010202"),
+                    new int[]{100,100,255,-1}, MODE_TRANS, "00300000", "0030FF00").datagrams());
 
     private static final class WireRig implements WireDriver.Port, Controls.Listener {
         final WireFixture fixture;
@@ -216,11 +242,20 @@ public final class ProtocolRobustnessChecks {
 
     private static void checkReports(WireRig rig) {
         WireFixture fixture = rig.fixture;
-        check(rig.batteryReports == 1 && Arrays.equals(rig.battery, fixture.levels),
+        check(rig.batteryReports == (fixture.levels == null ? 0 : 1) && Arrays.equals(rig.battery, fixture.levels),
                 fixture.name + " did not recover exactly one battery report: " + Arrays.toString(rig.battery));
         check(rig.noiseReports == 1 && rig.mode == fixture.mode,
                 fixture.name + " did not recover exactly one noise report: " + rig.mode);
         check(rig.driver.isConnected(), fixture.name + " did not become ready");
+    }
+
+    private static void receiveReports(WireRig rig) {
+        if (rig.fixture.datagrams) {
+            rig.driver.received(rig.fixture.battery);
+            rig.driver.received(rig.fixture.noise);
+        } else {
+            rig.driver.received(concat(rig.fixture.battery, rig.fixture.noise));
+        }
     }
 
     private static void wireFragmentsAndLengthBounds(DriverModule module, WireFixture fixture) {
@@ -234,14 +269,20 @@ public final class ProtocolRobustnessChecks {
                 rig.driver.received(new byte[4096]);
             }
             check(rig.events == events, fixture.name + " treated malformed length probes as state");
-            receiveInChunks(rig, fixture.battery, width);
-            receiveInChunks(rig, fixture.noise, width);
+            if (fixture.datagrams) {
+                receiveInChunks(rig, fixture.battery, width);
+                check(rig.batteryReports == 0, fixture.name + " incomplete GATT values must be rejected");
+                receiveReports(rig);
+            } else {
+                receiveInChunks(rig, fixture.battery, width);
+                receiveInChunks(rig, fixture.noise, width);
+            }
             checkReports(rig);
             rig.driver.onClose();
         }
         WireRig joined = new WireRig(module, fixture);
         joined.open();
-        joined.driver.received(concat(fixture.battery, fixture.noise));
+        receiveReports(joined);
         checkReports(joined);
         joined.driver.onClose();
     }
@@ -249,7 +290,7 @@ public final class ProtocolRobustnessChecks {
     private static void wireRandomInput(DriverModule module, WireFixture fixture, Random random) {
         WireRig rig = new WireRig(module, fixture);
         rig.open();
-        rig.driver.received(concat(fixture.battery, fixture.noise));
+        receiveReports(rig);
         checkReports(rig);
         rig.driver.received(new byte[512]);
         byte[] ones = new byte[512];
@@ -286,14 +327,15 @@ public final class ProtocolRobustnessChecks {
         // A valid report queued before close could publish both battery and feature callbacks after close.
         WireRig rig = new WireRig(module, fixture);
         rig.open();
-        rig.driver.received(concat(fixture.battery, fixture.noise));
+        receiveReports(rig);
         checkReports(rig);
-        rig.driver.received(Arrays.copyOf(fixture.battery, 2));
+        byte[] partial = fixture.battery.length > 2 ? fixture.battery : fixture.noise;
+        rig.driver.received(Arrays.copyOf(partial, 2));
         rig.driver.onClose();
         int events = rig.events;
         int sends = rig.sends;
-        rig.driver.received(Arrays.copyOfRange(fixture.battery, 2, fixture.battery.length));
-        rig.driver.received(concat(fixture.battery, fixture.noise));
+        rig.driver.received(Arrays.copyOfRange(partial, 2, partial.length));
+        receiveReports(rig);
         check(rig.events == events && rig.sends == sends && !rig.driver.isConnected(),
                 fixture.name + " published or wrote on a late report");
     }
@@ -321,7 +363,7 @@ public final class ProtocolRobustnessChecks {
         // A transport completion can outlive the session that registered the control write.
         WireRig rig = new WireRig(module, fixture);
         rig.open();
-        rig.driver.received(concat(fixture.battery, fixture.noise));
+        receiveReports(rig);
         rig.clock.tick(0);
         rig.holdFlushes = true;
         rig.driver.changeNoise(MODE_TRANS, () -> rig.writeCompletions++);
@@ -341,7 +383,7 @@ public final class ProtocolRobustnessChecks {
     }
 
     private static void wireDrivers(Random random) {
-        check(InstalledDrivers.ALL.length == 9 && WIRE_FIXTURES.size() == 9, "expected nine drivers");
+        check(InstalledDrivers.ALL.length == WIRE_FIXTURES.size(), "fixture coverage for every installed driver");
         Set<String> tested = new HashSet<>();
         for (DriverModule module : InstalledDrivers.ALL) {
             WireFixture fixture = fixtureFor(module);

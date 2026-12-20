@@ -27,14 +27,22 @@ final class WindowsHotkeyManager {
             this.shortcut = shortcut;
         }
 
-        int noiseMode(int currentMode) {
+        int noiseMode(int currentMode, int caps) {
+            int mode;
             switch (this) {
-                case CYCLE_NOISE: return nextNoiseMode(currentMode);
-                case NOISE_ANC: return Controls.MODE_ANC;
-                case NOISE_TRANS: return Controls.MODE_TRANS;
-                case NOISE_OFF: return Controls.MODE_OFF;
+                case CYCLE_NOISE:
+                    mode = currentMode;
+                    for (int i = 0; i < 3; i++) {
+                        mode = nextNoiseMode(mode);
+                        if (Controls.canControlNoise(caps, mode)) return mode;
+                    }
+                    return -1;
+                case NOISE_ANC: mode = Controls.MODE_ANC; break;
+                case NOISE_TRANS: mode = Controls.MODE_TRANS; break;
+                case NOISE_OFF: mode = Controls.MODE_OFF; break;
                 default: return -1;
             }
+            return Controls.canControlNoise(caps, mode) ? mode : -1;
         }
     }
 

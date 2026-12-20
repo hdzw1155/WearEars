@@ -12,6 +12,7 @@ public final class BluetoothLeAudio implements BluetoothProfile {
 
     public final List<BluetoothDevice> connected = new ArrayList<>();
     public final Map<String, Integer> groupIds = new HashMap<>();
+    public final java.util.Set<String> unavailableGroups = new java.util.HashSet<>();
     public final Map<Integer, BluetoothDevice> leadDevices = new HashMap<>();
 
     @Override public List<BluetoothDevice> getConnectedDevices() { return new ArrayList<>(connected); }
@@ -21,6 +22,7 @@ public final class BluetoothLeAudio implements BluetoothProfile {
     }
     public int getGroupId(BluetoothDevice device) {
         if (device == null) return GROUP_ID_INVALID;
+        if (unavailableGroups.contains(device.getAddress())) throw new IllegalStateException("Group unavailable");
         Integer id = groupIds.get(device.getAddress());
         return id == null ? GROUP_ID_INVALID : id;
     }

@@ -105,7 +105,7 @@ public final class Wave1DriverFixChecks {
     }
 
     private static void nullSafety() {
-        check(InstalledDrivers.ALL.length == 9, "all 9 brand modules registered");
+        check(InstalledDrivers.ALL.length == 18, "all 18 brand modules registered");
         for (DriverModule m : InstalledDrivers.ALL) {
             check(!m.matches(null), m.getClass().getName() + " matches(null) returns false");
             check(!m.matches(""), m.getClass().getName() + " matches(\"\") returns false");

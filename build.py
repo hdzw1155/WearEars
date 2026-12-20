@@ -12,6 +12,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
 PACKAGE = "com.hdz.wearcontrol"
+VERSION_NAME = "0.5.1"
+VERSION_CODE = 24
 JDK = Path(os.environ.get("WEAREARS_JDK", Path.home() / "android-tools/jdk-ms")) / "bin"
 SDK = Path(os.environ.get("ANDROID_SDK_ROOT") or os.environ.get("ANDROID_HOME") or
            Path(os.environ.get("LOCALAPPDATA", ".")) / "Android/Sdk")
@@ -93,7 +95,7 @@ def apk(tmp, classes, names):
     run(BT / "aapt2", "compile", "--dir", ROOT / "app/res", "-o", res)
     run(BT / "aapt2", "link", "-o", unsigned, "-I", ANDROID, "--manifest", ROOT / "app/AndroidManifest.xml",
         "--java", gen, "--min-sdk-version", "30", "--target-sdk-version", "34",
-        "--version-code", "19", "--version-name", "0.5.0", "--auto-add-overlay", res)
+        "--version-code", VERSION_CODE, "--version-name", VERSION_NAME, "--auto-add-overlay", res)
     javac(tmp, classes, [*(ROOT/"app/src").rglob("*.java"), *gen.rglob("*.java")], [ANDROID, *jars])
     code = tmp / "classes.jar"
     run(JDK / "jar", "cf", code, "-C", classes, ".")
@@ -113,8 +115,9 @@ def apk(tmp, classes, names):
     signed = tmp / "signed.apk"
     keypass = ["--key-pass", "env:WEAREARS_KEY_PASS"] if os.environ.get("WEAREARS_KEY_PASS") else []
     run(*signer, "sign", "--ks", key, "--ks-key-alias", alias, "--ks-pass", password,
-        *keypass, "--v4-signing-enabled", "false", "--out", signed, aligned)
-    run(*signer, "verify", "--verbose", signed)
+        *keypass, "--v1-signing-enabled", "true", "--v2-signing-enabled", "true",
+        "--v3-signing-enabled", "true", "--v4-signing-enabled", "false", "--out", signed, aligned)
+    run(*signer, "verify", "--verbose", "--min-sdk-version", "23", signed)
     run(BT / "zipalign", "-c", "4", signed)
     with zipfile.ZipFile(signed) as archive:
         for member in ("AndroidManifest.xml", "resources.arsc", "classes.dex"):
