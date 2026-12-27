@@ -20,20 +20,20 @@ public class StandardClient implements TwsClient {
     private static final String TAG = "StandardClient";
 
     /** 隐藏广播: 系统把 HFP BIEV / Apple XAPL / BLE BAS 聚合后的总电量发出来(字符串 @hide, 动态注册可用) */
-    private static final String ACTION_BATTERY_LEVEL_CHANGED =
+    static final String ACTION_BATTERY_LEVEL_CHANGED =
             "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED";
-    private static final String EXTRA_BATTERY_LEVEL =
+    static final String EXTRA_BATTERY_LEVEL =
             "android.bluetooth.device.extra.BATTERY_LEVEL";
 
     /**
      * HFP 1.7 HF indicator 变化广播(API 28+ 有, 但常量被标 @hide, android.jar 里没有, 只能用字符串).
      * 规范: http://www.bluetooth.com/specifications/assigned-numbers/hands-free-profile
      */
-    private static final String ACTION_HF_IND_VALUE_CHANGED =
+    static final String ACTION_HF_IND_VALUE_CHANGED =
             "android.bluetooth.headset.action.HF_INDICATORS_VALUE_CHANGED";
-    private static final String EXTRA_HF_IND_ID =
+    static final String EXTRA_HF_IND_ID =
             "android.bluetooth.headset.extra.HF_INDICATORS_IND_ID";
-    private static final String EXTRA_HF_IND_VALUE =
+    static final String EXTRA_HF_IND_VALUE =
             "android.bluetooth.headset.extra.HF_INDICATORS_IND_VALUE";
 
     private final List<Listener> listeners = new ArrayList<Listener>();

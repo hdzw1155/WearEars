@@ -1,7 +1,7 @@
 package com.hdz.wearcontrol.desktop;
 
 import com.hdz.wearcontrol.DesktopCoreBridge;
-import com.hdz.wearcontrol.DesktopCoreBridge.BrandModuleEntry;
+import com.hdz.wearcontrol.DriverProfile;
 import com.hdz.wearcontrol.WireDriver;
 
 import java.util.ArrayList;
@@ -19,33 +19,49 @@ import java.util.Map;
 public final class DesktopDriverRegistry {
     public static final String BRAND_AUTO = "auto";
 
-    private static final java.util.Set<String> MODEL_SPECIFIC = java.util.Set.of("bose", "samsung", "soundcore", "soundpeats", "qcy", "earfun", "jbl", "nothing", "tozo");
-    private final List<BrandModuleEntry> entries;
-    private final Map<String, BrandModuleEntry> byKey;
+    private final List<DriverProfile> entries;
+    private final Map<String, DriverProfile> byKey;
 
     public DesktopDriverRegistry() {
-        BrandModuleEntry[] raw = DesktopCoreBridge.allBrandModules();
+        DriverProfile[] raw = DesktopCoreBridge.allBrandModules();
         this.entries = Collections.unmodifiableList(Arrays.asList(raw));
-        Map<String, BrandModuleEntry> map = new LinkedHashMap<>();
-        for (BrandModuleEntry entry : raw) {
+        Map<String, DriverProfile> map = new LinkedHashMap<>();
+        for (DriverProfile entry : raw) {
             map.put(entry.key.toLowerCase(Locale.ROOT), entry);
         }
         this.byKey = Collections.unmodifiableMap(map);
     }
 
-    public List<BrandModuleEntry> allBrands() {
+    public List<DriverProfile> allBrands() {
         return entries;
     }
 
-    public BrandModuleEntry findByKey(String key) {
+    public DriverProfile findByKey(String key) {
         if (key == null) return null;
         return byKey.get(key.trim().toLowerCase(Locale.ROOT));
     }
 
-    public BrandModuleEntry matchByName(String deviceName) {
+    // A connection emits many reports for one model. Cache only immutable name recognition,
+    // never a live driver, MAC, battery reading or negotiated feature. Safe across scan and EDT.
+    private static final class Match {
+        final String name;
+        final DriverProfile profile;
+        Match(String name, DriverProfile profile) { this.name = name; this.profile = profile; }
+    }
+    private volatile Match recent;
+
+    public DriverProfile matchByName(String deviceName) {
+        Match last = recent;
+        if (last != null && last.name.equals(deviceName)) return last.profile;
+        DriverProfile result = identify(deviceName);
+        if (deviceName != null && deviceName.length() <= 256) recent = new Match(deviceName, result);
+        return result;
+    }
+
+    private DriverProfile identify(String deviceName) {
         if (deviceName == null || deviceName.trim().isEmpty()) return null;
-        BrandModuleEntry matched = null;
-        for (BrandModuleEntry entry : entries) {
+        DriverProfile matched = null;
+        for (DriverProfile entry : entries) {
             if (entry.module.matches(deviceName)) {
                 if (matched != null) return null;
                 matched = entry;
@@ -57,18 +73,19 @@ public final class DesktopDriverRegistry {
     /**
      * Resolves a brand entry using manual override first, otherwise matching by device name.
      */
-    public BrandModuleEntry resolve(String deviceName, String forcedBrandKey) {
+    public DriverProfile resolve(String deviceName, String forcedBrandKey) {
+        if (BRAND_AUTO.equals(forcedBrandKey)) return matchByName(deviceName);
         if (forcedBrandKey != null && !forcedBrandKey.trim().isEmpty()
                 && !BRAND_AUTO.equalsIgnoreCase(forcedBrandKey.trim())) {
-            BrandModuleEntry manual = findByKey(forcedBrandKey);
-            if (manual != null && MODEL_SPECIFIC.contains(manual.key) && !manual.module.matches(deviceName)) return null;
+            DriverProfile manual = findByKey(forcedBrandKey);
+            if (manual != null && manual.modelRequired && !manual.module.matches(deviceName)) return null;
             if (manual != null) return manual;
         }
         return matchByName(deviceName);
     }
 
     public WireDriver createDriver(String deviceName, String forcedBrandKey) {
-        BrandModuleEntry entry = resolve(deviceName, forcedBrandKey);
+        DriverProfile entry = resolve(deviceName, forcedBrandKey);
         return entry == null ? null : entry.module.create();
     }
 
@@ -85,7 +102,8 @@ public final class DesktopDriverRegistry {
         boolean hasAudioKeyword = hasAudioKeyword(lower);
         boolean looksLikeNonAudio = looksLikeNonAudio(lower, hasAudioKeyword);
 
-        boolean brandMatched = !looksLikeNonAudio && matchByName(name) != null;
+        DriverProfile profile = looksLikeNonAudio ? null : matchByName(name);
+        boolean brandMatched = profile != null && profile.canUseClassic();
         if (brandMatched) {
             score += 1000;
         }
@@ -130,9 +148,12 @@ public final class DesktopDriverRegistry {
         if (devices == null || devices.isEmpty()) return Collections.emptyList();
         List<WindowsBluetoothBridge.BtDevice> ranked = new ArrayList<>(devices);
         ranked.removeIf(java.util.Objects::isNull);
+        // Each model is classified once per scan, never once per sort comparison.
+        Map<WindowsBluetoothBridge.BtDevice, Integer> scores = new java.util.IdentityHashMap<>(ranked.size());
+        for (WindowsBluetoothBridge.BtDevice device : ranked) scores.put(device, scoreDevice(device, lastMac));
         ranked.sort((a, b) -> {
-            int sa = scoreDevice(a, lastMac);
-            int sb = scoreDevice(b, lastMac);
+            int sa = scores.get(a);
+            int sb = scores.get(b);
             if (sa != sb) return Integer.compare(sb, sa);
             if (a.connected != b.connected) return a.connected ? -1 : 1;
             return a.name.compareToIgnoreCase(b.name);
@@ -146,9 +167,11 @@ public final class DesktopDriverRegistry {
         if (ranked == null) return null;
         for (WindowsBluetoothBridge.BtDevice device : ranked) {
             if (device == null || !device.connected) continue;
+            DriverProfile profile = matchByName(device.name);
+            if (profile != null && !profile.canUseClassic()) continue;
             if (matchesMac(device, lastMac)) return device;
             String lower = device.name.toLowerCase(Locale.ROOT);
-            if (!looksLikeNonAudio(lower, hasAudioKeyword(lower)) && matchByName(device.name) != null) return device;
+            if (profile != null && !looksLikeNonAudio(lower, hasAudioKeyword(lower))) return device;
         }
         return null;
     }
@@ -156,11 +179,20 @@ public final class DesktopDriverRegistry {
     WindowsBluetoothBridge.BtDevice findReconnectCandidate(
             List<WindowsBluetoothBridge.BtDevice> ranked, String lastMac, String lastBrand) {
         for (WindowsBluetoothBridge.BtDevice device : ranked) {
-            if (matchesMac(device, lastMac) && device.connected && resolve(device.name, lastBrand) != null) {
-                return device;
-            }
+            if (matchesMac(device, lastMac) && device.connected && direct(device.name, lastBrand)) return device;
         }
         return findAutoConnectCandidate(ranked, "");
+    }
+
+    boolean requiresRelay(String name, String brand) {
+        DriverProfile identified = matchByName(name);
+        if (identified != null && !identified.canUseClassic()) return true;
+        DriverProfile forced = findByKey(brand);
+        return forced != null && !forced.canUseClassic();
+    }
+
+    boolean direct(String name, String brand) {
+        return !requiresRelay(name, brand) && resolve(name, brand) != null;
     }
 
     private static boolean containsAny(String haystack, String... needles) {

@@ -23,6 +23,12 @@ final class DeviceState {
     final EnumMap<FeatureId, Integer> featureRevisions = new EnumMap<>(FeatureId.class);
     final EnumMap<FeatureId, String> featureTexts = new EnumMap<>(FeatureId.class);
     int wearStatus = WEAR_UNKNOWN;
+    // Never put this display-only value back in featureValues or a live safety check.
+    private int parkedWear = WEAR_UNKNOWN;
+
+    int displayWearStatus() {
+        return parked ? parkedWear : wearStatus;
+    }
     String firmware = "", limitation = "";
 
     void begin(String address, String name, int caps, int potentialCaps) {
@@ -67,6 +73,7 @@ final class DeviceState {
 
     /** 进入手机按需待命态：保留 UI 快照，但强制清空陈旧佩戴状态与当次会话实测确认集。 */
     void enterParked() {
+        if (!parked) parkedWear = wearStatus;
         parked = true;
         wearStatus = WEAR_UNKNOWN;
         featureValues.remove(FeatureId.WEAR_STATUS);
@@ -106,7 +113,7 @@ final class DeviceState {
         spatial = null;
         equalizer = null;
         spatialRevision = equalizerRevision = 0;
-        wearStatus = WEAR_UNKNOWN;
+        parkedWear = wearStatus = WEAR_UNKNOWN;
         firmware = "";
         limitation = "";
         features.clear();
@@ -161,6 +168,7 @@ final class DeviceState {
 
     void clearFeatureValue(FeatureId id) {
         if (id == null) return;
+        if (id == FeatureId.WEAR_STATUS) parkedWear = wearStatus = WEAR_UNKNOWN;
         featureValues.remove(id);
         featureRevisions.put(id, featureRevision(id) + 1);
     }
@@ -206,7 +214,8 @@ final class DeviceState {
         if (!connected || id == null) return false;
         FeatureDescriptor spec = features.get(id);
         if (spec == null || spec.kind == FeatureDescriptor.Kind.READ_ONLY) return false;
-        if (spec.kind == FeatureDescriptor.Kind.ACTION_TARGET || id == FeatureId.FIND_MY_BUDS) return true;
+        if (id == FeatureId.FIND_MY_BUDS) return FindBudsGuard.isSupported(spec);
+        if (spec.kind == FeatureDescriptor.Kind.ACTION_TARGET) return true;
         if (spec.kind == FeatureDescriptor.Kind.CHOICE && spec.options.length > 0) {
             if (id == FeatureId.ANC_LEVEL || id == FeatureId.TRANS_MODE) {
                 return (caps & Controls.CAP_NOISE) != 0 && spec.allowsNoiseMode(mode);

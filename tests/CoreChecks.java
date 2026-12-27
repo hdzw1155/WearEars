@@ -210,6 +210,13 @@ public final class CoreChecks {
         check(!Consent.current(0,0) && !Consent.current(16,15) && Consent.current(16,16), "version gate");
         check(StyleChoice.resolve(0)==4 && StyleChoice.resolve(1)==5 && StyleChoice.resolve(2)==6 &&
                 StyleChoice.resolve(7)==3 && StyleChoice.resolve(100)==4 && StyleChoice.tile(-1)==-1, "style migration");
+        check(StyleChoice.resolve(8)==8 && StyleChoice.tile(8)==8 && StyleChoice.tile(7)==3
+                && !StyleChoice.glass(7) && !StyleChoice.glass(12), "Glass opt-in preserves legacy IDs");
+        for (int i=0; i<4; i++) {
+            int style = StyleChoice.glass((i & 1)!=0, (i & 2)!=0);
+            check(style==8+i && StyleChoice.glass(style) && StyleChoice.night(style)==((i & 1)!=0)
+                    && StyleChoice.solid(style)==((i & 2)!=0), "Glass rendering preferences");
+        }
         System.out.println("PASS " + checks + " core checks");
     }
 }

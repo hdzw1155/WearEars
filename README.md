@@ -14,6 +14,18 @@
 
 ---
 
+## 0.5.5-exp-A 实验预览版
+
+当前实验版Android版本为`0.5.5-exp-A`（versionCode 27），公开正式版仍以`0.5.1`为准。
+
+- **全新“海洋”为题材的主题（默认启用）**：覆盖手机与Wear OS手表双端的主界面、设置页、本机均衡器、空间试听、开发者设置与蓝牙连接弹窗；设置页顶部提供「传统」与「海洋」两个入口，四套传统皮肤均完整保留可随时切回。
+  - **四种材质灵感**：偏光灵感来自于光学，声浪来自于音学，蔚蓝来自大海，透镜来自手表背面的菲涅尔透镜。
+  - **三种外观与帧率适配**：提供自动、浅海、深海与下潜外观，手机端默认自适应60帧，滑动期间零主线程CPU模糊并启用卡片外壳缓存，手表端保持省电稳帧。
+- **安卓2×2桌面小组件与手机手表电量互报**：单屏聚合手表电量、耳机电量、聆听模式循环切换与自适应第四格，耳机在仓充电且已知盒电时显示充电盒电量，出仓自动切换为手机电量。零常驻后台服务、零定时轮询，通过系统蓝牙广播、系统缓存兜底、标准GATT、4秒短窗无连接BLE信标与局域网本地Mesh按需互报；架构细则见[安卓桌面磁贴技术方案](docs/安卓桌面磁贴技术方案.md)。
+- **Wear OS手表端增强**：手表磁贴同步升级四种“海洋”光学材质；手表主页新增事件驱动的手机电量胶囊，30分钟未更新自动隐藏。
+- **蓝牙连接弹窗、快捷磁贴与安全修复**：手机端可在「设置 → 耳机连接弹窗」预览并按需开启悬浮连接卡片（约6.5秒自动收起，锁屏不显示）；系统下拉快捷磁贴补齐授权校验与单电池回退；修复佩戴状态回退、手表冷启崩溃与空间试听传感器广播泄漏，恢复「查找耳机」入口并保留入耳禁响、二次确认与30秒强制停响三层护栏；设置页底部新增「彩蛋」入口，收录开发期保留的良性视觉与听觉Bug（如「过曝」），进入与开启前均需明确二次确认。
+- **Windows与跨端基础**：Windows自动连接和重连会跳过仅能使用BLE控制的型号，QCY、TOZO仍可通过手机或手表协同控制；各端共用驱动清单与30秒停响计时。
+
 ## 0.5.1 新增品牌与功能
 
 Android / Wear OS 与 Windows 共用 18 套品牌驱动。Android / Wear OS 可直连以下所有型号。Windows 可直连表中使用经典蓝牙的型号，QCY 和 TOZO 的低功耗蓝牙控制需要由手机或手表连接。以下新增项目均为实验适配，依据社区设备报文与公开实现离线核对。
@@ -77,7 +89,24 @@ Fast Pair 分耳电量遵循 [Google 设备信息规范](https://developers.goog
 
 ## 📸 界面预览
 
-> 下图为早期手表端实拍参考，`0.5.0`在此基础上统一了至上主义、新极简、新经典、新液位四套皮肤，并同步覆盖手机竖屏、纯黑双栏HUD与Windows托盘浮窗。
+### 全新“海洋”主题与2×2桌面磁贴（实机截图）
+
+<table>
+  <tr>
+    <td><img src="docs/ocean-phone-home-dive.jpg" width="220"/><br><div align="center">手机端“海洋”主页（浅海/下潜）</div></td>
+    <td><img src="docs/ocean-phone-widget-2x2.jpg" width="220"/><br><div align="center">安卓2×2桌面磁贴（双端电量互报）</div></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td><img src="docs/ocean-watch-battery.jpg" width="180"/><br><div align="center">手表端电量（透镜）</div></td>
+    <td><img src="docs/ocean-watch-controls.jpg" width="180"/><br><div align="center">手表端聆听模式与音量</div></td>
+    <td><img src="docs/ocean-watch-tools.jpg" width="180"/><br><div align="center">手表端均衡器与空间试听</div></td>
+  </tr>
+</table>
+
+### 传统皮肤参考（至上、极简、经典、液位）
 
 <table>
   <tr>
@@ -91,7 +120,7 @@ Fast Pair 分耳电量遵循 [Google 设备信息规范](https://developers.goog
     <td><img src="docs/tile-minimal-v2.jpg" width="200"/><br><div align="center">极简磁贴</div></td>
   </tr>
   <tr>
-    <td colspan="3" align="center"><img src="docs/settings-v2.jpg" width="200"/><br/><div align="center">设置页参考</div></td>
+    <td colspan="3" align="center"><img src="docs/settings-v2.jpg" width="200"/><br/><div align="center">传统设置页参考</div></td>
   </tr>
 </table>
 
@@ -159,6 +188,9 @@ py -X utf8 build.py test
 
 # 全量测试 + 构建APK + zipalign + apksigner签名校验（产物：build/WearEars.apk）
 py -X utf8 build.py verify
+
+# Windows离线检查，不执行本机蓝牙枚举
+py -X utf8 desktop/build_desktop.py offline
 
 # Windows 桌面端全量编译、桌面单测、蓝牙桥冒烟与独立单文件 EXE 打包（产物：build/desktop/WearEars-Windows.exe）
 py -X utf8 desktop/build_desktop.py verify

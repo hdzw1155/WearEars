@@ -52,7 +52,7 @@ final class EffectsPanel implements MainPanel {
     public EffectsPanel(Activity activity, final MainPanel.Actions actions) {
         this.activity = activity;
         this.actions = actions;
-        uiStyle = AppPrefs.uiStyle(activity);
+        uiStyle = NeoStyle.current(activity);
         english = AppPrefs.LANG_EN.equals(AppPrefs.lang(activity));
 
         spatialCard = activity.findViewById(R.id.spatial_card);

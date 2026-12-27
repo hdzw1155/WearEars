@@ -5,6 +5,7 @@ import com.hdz.wearcontrol.DesktopCoreBridge;
 import com.hdz.wearcontrol.DesktopCoreBridge.StateSnapshotView;
 import com.hdz.wearcontrol.FeatureDescriptor;
 import com.hdz.wearcontrol.FeatureId;
+import com.hdz.wearcontrol.FindBudsGuard;
 import com.hdz.wearcontrol.OptionItem;
 import com.hdz.wearcontrol.SoundPreset;
 
@@ -209,14 +210,21 @@ final class DesktopFeatureDeck {
     }
 
     private void findBudsControls(DesktopUi.Stack card, FeatureDescriptor spec, boolean writable) {
-        card.add(ui.note(ui.t("摘下双耳再响铃。局域网遥控永久禁止触发查找耳机。",
-                "Remove both earbuds before ringing. Find My Buds is permanently blocked over the LAN.")));
+        boolean verified = FindBudsGuard.hasFailSafe(spec);
         DesktopUi.Wrap targets = ui.row();
-        if (spec.options.length == 0) {
+        writable &= session.snapshot().wearStatus == DesktopCoreBridge.WEAR_NONE;
+        if (!verified) {
+            card.add(ui.note(ui.t("尚未验证断连后能否自行停响，已关闭响铃。",
+                    "Ringing is disabled until automatic stop on link loss is verified.")));
+        } else {
+            card.add(ui.note(ui.t("请先摘下双耳，等耳机确认未佩戴。仅支持本机操作。",
+                    "Remove both earbuds and wait for wear detection. Local control only.")));
+        }
+        if (verified && spec.options.length == 0) {
             DesktopUi.Button ring = ui.button(ui.t("安全查找响铃", "Ring earbuds"), false, () -> confirmRing(3));
             ring.setEnabled(writable);
             targets.add(ring);
-        } else {
+        } else if (verified) {
             for (OptionItem opt : spec.options) {
                 if (opt.id <= 0) continue;
                 DesktopUi.Button ring = ui.button(opt.label(ui.strings.english), false, () -> confirmRing(opt.id));

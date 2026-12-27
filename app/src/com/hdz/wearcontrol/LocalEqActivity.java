@@ -14,6 +14,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.Switch;
@@ -33,6 +34,10 @@ public final class LocalEqActivity extends AuditionActivity {
     private LocalEqPreview preview;
     private AppScrollView scroll;
     private LinearLayout content;
+    private GlassWidgets glass;
+    private GlassEqGraph graph;
+    private GlassBackdropView glassBackdrop;
+    private boolean resumed;
     private Switch enabled;
     private TextView status;
     private TextView headroom;
@@ -50,7 +55,7 @@ public final class LocalEqActivity extends AuditionActivity {
         if (!AppPrefs.hasDisclaimer(this)) { finish(); return; }
         if (getActionBar() != null) getActionBar().hide();
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
-        style = AppPrefs.uiStyle(this);
+        style = NeoStyle.current(this);
         int bg = NeoStyle.pageBg(style);
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
@@ -60,34 +65,69 @@ public final class LocalEqActivity extends AuditionActivity {
         eq = host.equalizer;
 
         scroll = new AppScrollView(this);
-        scroll.setBackgroundColor(bg);
+        if (StyleChoice.glass(style)) {
+            glass = new GlassWidgets(this,style);
+        } else scroll.setBackgroundColor(bg);
         DeviceForm.styleScrollContainer(this, scroll, null);
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
         boolean round = getResources().getConfiguration().isScreenRound();
-        int side = dp(round ? 22 : 20);
+        final LinearLayout page = content;
+        if (glass != null) glass.insets(page);
+        int side = glass != null ? page.getPaddingLeft() : dp(round ? 22 : 20);
+        int top = glass != null ? page.getPaddingTop() : dp(round ? 30 : 18);
+        int bottom = glass != null ? page.getPaddingBottom() : dp(round ? 40 : 24);
         scroll.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             int inset = Math.max(side, (r - l - DeviceForm.phoneColumnWidthPx(this)) / 2);
-            content.setPadding(inset, dp(round ? 30 : 18), inset, dp(round ? 40 : 24));
+            page.setPadding(inset, top, inset, bottom);
         });
         scroll.addView(content);
-        setContentView(scroll);
+        if (glass != null) {
+            FrameLayout root = new FrameLayout(this);
+            root.addView(scroll, -1, -1);
+            glassBackdrop = GlassBackdropView.installSecondary(root, page, glass);
+            setContentView(root);
+        } else setContentView(scroll);
 
         TextView title = label(18, NeoStyle.textPrimary(style));
         title.setGravity(Gravity.CENTER);
         title.setTypeface(null, Typeface.BOLD);
         title.setText(R.string.local_eq_title);
+        if (glass != null) {
+            if (glass.watch) {
+                title.setText(R.string.glass_eq);
+                TextView badge = label(11,NeoStyle.warnTextColor(style));
+                badge.setText(R.string.badge_experimental);
+                badge.setGravity(Gravity.CENTER);
+                badge.setPadding(dp(10),dp(2),dp(10),dp(2));
+                badge.getLayoutParams().width = LinearLayout.LayoutParams.WRAP_CONTENT;
+                GlassSurface.bind(badge,style,GlassSurface.WARNING);
+            }
+            GlassSettings.heading(this,title,glass);
+            content = new LinearLayout(this);
+            content.setOrientation(LinearLayout.VERTICAL);
+            glass.panel(content);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1,-2);
+            lp.topMargin = dp(12);
+            page.addView(content,lp);
+        }
         label(13, NeoStyle.textDim(style)).setText(R.string.local_eq_hint);
         enabled = new Switch(this);
         enabled.setMinHeight(dp(48));
         enabled.setText(R.string.local_eq_enable);
         enabled.setTextColor(NeoStyle.textPrimary(style));
         enabled.setOnClickListener(v -> toggle());
+        if (glass != null) glass.toggle(enabled);
         content.addView(enabled, -1, -2);
         status = label(13, NeoStyle.textDim(style));
+        if (glass != null) {
+            graph = new GlassEqGraph(this,style);
+            content.addView(graph,-1,dp(glass.watch ? 62 : 90));
+        }
         for (int i = 0; i < bands.length; i++) addBand(i);
         headroom = label(13, NeoStyle.textDim(style));
+        content = page;
         button(R.string.local_eq_reset, () -> { eq.resetCurve(); refreshUi(); });
         previewButton = button(R.string.local_eq_preview, this::togglePreview);
         preview = new LocalEqPreview(this, host, refresh, () -> toast(R.string.local_eq_preview_error));
@@ -110,8 +150,12 @@ public final class LocalEqActivity extends AuditionActivity {
         button.setText(caption);
         button.setAllCaps(false);
         button.setTextColor(NeoStyle.textPrimary(style));
-        button.setBackgroundResource(NeoStyle.pillDrawable(style));
-        button.setMinHeight(dp(44));
+        if (glass != null) {
+            boolean primary = caption == R.string.local_eq_preview;
+            GlassSurface.bind(button,style,primary ? GlassSurface.PRIMARY : GlassSurface.BUTTON);
+            if (primary) button.setTextColor(NeoStyle.ctaTextColor(style));
+        } else button.setBackgroundResource(NeoStyle.pillDrawable(style));
+        button.setMinHeight(dp(glass != null ? 48 : 44));
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
         layout.topMargin = dp(8);
         content.addView(button, layout);
@@ -129,7 +173,7 @@ public final class LocalEqActivity extends AuditionActivity {
         bar.setId(View.generateViewId());
         labels[i].setLabelFor(bar.getId());
         bar.setMax(LocalEqCurve.RANGE_DB * 2);
-        ColorStateList tint = ColorStateList.valueOf(NeoStyle.accentColor(style));
+        ColorStateList tint = ColorStateList.valueOf(glass == null ? NeoStyle.accentColor(style) : NeoStyle.volumeFill(style));
         bar.setProgressTintList(tint);
         bar.setThumbTintList(tint);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -142,7 +186,8 @@ public final class LocalEqActivity extends AuditionActivity {
             @Override public void onStartTrackingTouch(SeekBar v) {}
             @Override public void onStopTrackingTouch(SeekBar v) {}
         });
-        content.addView(bar, -1, dp(40));
+        if (glass != null) bar.setProgressBackgroundTintList(ColorStateList.valueOf(NeoStyle.volumeTrack(style)));
+        content.addView(bar, -1, dp(glass != null ? 48 : 40));
     }
 
     private void toggle() {
@@ -165,6 +210,7 @@ public final class LocalEqActivity extends AuditionActivity {
 
     private void refreshUi() {
         if (eq == null || isDestroyed() || isFinishing()) return;
+        if (graph != null) graph.update(eq);
         enabled.setChecked(eq.enabled());
         status.setText(statusLabel(eq.status()));
         headroom.setText(getString(R.string.local_eq_headroom, eq.attenuationDb()));
@@ -211,6 +257,8 @@ public final class LocalEqActivity extends AuditionActivity {
     @Override protected void onResume() {
         super.onResume();
         if (eq == null) return;
+        resumed = true;
+        if (glassBackdrop != null) glassBackdrop.active(hasWindowFocus());
         scroll.setActive(true);
         eq.addListener(refresh);
         host.syncEqualizer();
@@ -218,12 +266,24 @@ public final class LocalEqActivity extends AuditionActivity {
     }
 
     @Override protected void onPause() {
+        resumed = false;
+        if (glassBackdrop != null) glassBackdrop.active(false);
         if (eq != null) {
             eq.removeListener(refresh);
             scroll.setActive(false);
             preview.stop();
         }
         super.onPause();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (glassBackdrop != null) glassBackdrop.active(resumed && focused);
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (glassBackdrop != null) glassBackdrop.trimMemory(level);
     }
 
     @Override protected void onDestroy() {

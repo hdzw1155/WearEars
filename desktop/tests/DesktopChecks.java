@@ -2,10 +2,12 @@ package com.hdz.wearcontrol.desktop;
 
 import com.hdz.wearcontrol.Controls;
 import com.hdz.wearcontrol.DesktopCoreBridge;
-import com.hdz.wearcontrol.DesktopCoreBridge.BrandModuleEntry;
+import com.hdz.wearcontrol.DriverProfile;
 import com.hdz.wearcontrol.DesktopCoreBridge.StateSnapshotView;
 import com.hdz.wearcontrol.FeatureDescriptor;
 import com.hdz.wearcontrol.FeatureId;
+import com.hdz.wearcontrol.FindBudsGuard;
+import com.hdz.wearcontrol.VerifiedFindFixture;
 import com.hdz.wearcontrol.LocalMeshFirewall;
 import com.hdz.wearcontrol.LocalMeshProtocol;
 import com.hdz.wearcontrol.WireDriver;
@@ -72,7 +74,8 @@ public final class DesktopChecks {
         }
         checkDriverRegistryBrands();
         checkBtBridgeDeviceListParsing();
-        checkLiveWindowsBluetoothBridge();
+        if (args.length == 1 && "--offline".equals(args[0])) System.out.println("OFFLINE: live Bluetooth enumeration excluded");
+        else checkLiveWindowsBluetoothBridge();
         checkDesktopSessionMockRfcomm();
         checkMeshAndFirewallLoopback();
         checkAutoConnectCandidates();
@@ -107,7 +110,7 @@ public final class DesktopChecks {
     /** Verify all modules are assembled, match device names, and instantiate cleanly. */
     private static void checkDriverRegistryBrands() {
         DesktopDriverRegistry reg = new DesktopDriverRegistry();
-        List<BrandModuleEntry> all = reg.allBrands();
+        List<DriverProfile> all = reg.allBrands();
 
         String[][] samples = {
                 {"vivo", "vivo TWS Air3 Pro"},
@@ -138,7 +141,7 @@ public final class DesktopChecks {
         for (String[] pair : samples) {
             String expectedKey = pair[0];
             String devName = pair[1];
-            BrandModuleEntry matched = reg.matchByName(devName);
+            DriverProfile matched = reg.matchByName(devName);
             assertTrue(matched != null, "Expected brand match for " + devName);
             assertEquals(expectedKey, matched.key, "Matched brand key for " + devName);
 
@@ -152,7 +155,7 @@ public final class DesktopChecks {
         assertEquals(-1, Action.NOISE_TRANS.noiseMode(Controls.MODE_ANC, qc35), "QC35 rejects transparency hotkey");
 
         // Manual brand override fallback for unknown/renamed Bluetooth device
-        BrandModuleEntry manual = reg.resolve("My Custom Headphones", "sony");
+        DriverProfile manual = reg.resolve("My Custom Headphones", "sony");
         assertTrue(manual != null && "sony".equals(manual.key), "Manual brand override must work for unknown names");
         WireDriver manualDriver = reg.createDriver("My Custom Headphones", "vivo");
         assertTrue(manualDriver != null, "Manual driver creation for vivo");
@@ -443,6 +446,18 @@ public final class DesktopChecks {
                 "Allow an online, renamed headset with a remembered MAC");
         assertEquals(null, registry.findAutoConnectCandidate(List.of(offline), offline.mac), "Remembered headset must be online");
         assertEquals(null, registry.findAutoConnectCandidate(List.of(), ""), "No startup target on empty scan");
+        for (String name : List.of("QCY MeloBuds N65", "TOZO NC9 Pro")) {
+            var ble = new WindowsBluetoothBridge.BtDevice("10:01:02:03:04:05", name, true, true);
+            var both = registry.rankDevices(List.of(ble, online), ble.mac);
+            assertTrue(both.contains(ble) && registry.requiresRelay(name, "auto"), "Keep BLE devices visible");
+            assertEquals(online, registry.findAutoConnectCandidate(both, ble.mac), "Skip remembered BLE-only device");
+            assertEquals(online, registry.findReconnectCandidate(both, ble.mac, "sony"), "Stale override blocked");
+            assertEquals(null, registry.findAutoConnectCandidate(List.of(ble), ""), "Never dial a BLE-only device");
+        }
+        assertTrue(registry.findByKey("rose").canUseClassic() && registry.findByKey("edifier").canUseClassic(),
+                "Classic drivers with BLE fallback remain eligible");
+        assertEquals(online, registry.findReconnectCandidate(List.of(renamed, online), renamed.mac, "qcy"),
+                "Unusable remembered protocol cannot mask a working device");
     }
 
     private static void checkPreferences() throws IOException {
@@ -480,6 +495,22 @@ public final class DesktopChecks {
             assertTrue(saved.widePanel(), "Expanded panel survives reload");
             assertEquals("AA:BB:CC:DD:EE:FF", saved.lastMac(), "Remembered MAC normalized");
             assertEquals("sony", saved.lastBrand(), "Remembered brand and MAC saved together");
+            for (String previous : new String[] {"minimal", "classic", "liquid", "supreme"}) {
+                saved.setUiStyle(previous);
+                saved.setGlass(true);
+                saved.setGlass(true);
+                saved.setGlassNight(true);
+                saved.setGlassSolid(true);
+                saved.setGlassStill(true);
+                saved = new DesktopPrefs(file);
+                DesktopUi glass = new DesktopUi(saved);
+                assertEquals("glass", saved.uiStyle(), "One persisted Glass key");
+                assertEquals(DesktopTheme.GLASS_NIGHT, glass.theme, "Glass night survives reload");
+                assertTrue(glass.solid && glass.still, "Glass accessibility settings survive reload");
+                saved.setGlass(false);
+                assertEquals(previous, new DesktopPrefs(file).uiStyle(), "Return to former skin");
+                assertTrue(!new DesktopUi(saved).still && !new DesktopUi(saved).solid, "Glass options stay local");
+            }
             saved.setUiStyle("invalid");
             saved.setLanguage("invalid");
             assertEquals("minimal", new DesktopPrefs(file).uiStyle(), "Unknown skin falls back");
@@ -580,8 +611,10 @@ public final class DesktopChecks {
         int[][] colors = {{0xF4F3EE, 0xFFFFFF, 0x111317, 0x111317, 0x4A505C, 0x0D4FB8, 0x0D4FB8, 0xDF1B22},
                 {0, 0x18150E, 0x44351D, 0xFFFFFF, 0xD8C79A, 0xF5B841, 0xF5B841, 0xF0524F},
                 {0, 0x121824, 0x263652, 0xFFFFFF, 0xB8CEEE, 0x4C8DFF, 0x3A80F5, 0xFA5151},
-                {0, 0x111A16, 0x254436, 0xFFFFFF, 0xB8D8CA, 0x5EDDA6, 0x22996A, 0xF0524F}};
-        assertEquals(4, themes.length, "Four desktop skins");
+                {0, 0x111A16, 0x254436, 0xFFFFFF, 0xB8D8CA, 0x5EDDA6, 0x22996A, 0xF0524F},
+                {0xE7F1FE, 0xF5F9FF, 0xB9CDE6, 0x0D203B, 0x334A68, 0x005CCA, 0x0962D6, 0xBA2E3C},
+                {0x091628, 0x152A46, 0x425E83, 0xF2F7FF, 0xC7D8F2, 0x80BFFF, 0x1263CF, 0xFFA6AC}};
+        assertEquals(6, themes.length, "Four original skins and two Glass palettes");
         for (int i = 0; i < themes.length; i++) {
             DesktopTheme t = themes[i];
             assertEquals(t, DesktopTheme.forKey(t.key), "Theme key round trip");
@@ -658,8 +691,22 @@ public final class DesktopChecks {
                     assertTrue(fitted.stringWidth("100%") <= 42 && fitted.getAscent() + fitted.getDescent() <= 30,
                             "100% fits at " + scale + " DPI for " + theme.key);
                     graphics.dispose();
-                    assertTrue((canvas.getRGB(canvas.getWidth() / 4, canvas.getHeight() / 2) >>> 24) != 0,
-                            "Battery painted at " + scale + " DPI for " + theme.key);
+                    if (theme.glass()) {
+                        // The background belongs to the enclosing glass card. Check the three actual arcs.
+                        int charging = theme.night() ? 0x47E6B2 : 0x008064;
+                        int track = theme.night() ? 0x334F70 : 0xC8D9EF;
+                        for (int slot = 0; slot < 3; slot++) {
+                            int cx = (int) ((slot + .5) * width * scale / 3);
+                            int top = (int) (11 * scale);
+                            int color = canvas.getRGB(cx, top);
+                            assertEquals(slot == 1 ? track : charging, color & 0xFFFFFF,
+                                    "Known charge and unknown track at " + scale + " DPI, " + theme.key);
+                        }
+                        assertTrue(!battery.isAnimating(), "Glass telemetry has no idle animation");
+                    } else {
+                        assertTrue((canvas.getRGB(canvas.getWidth() / 4, canvas.getHeight() / 2) >>> 24) != 0,
+                                "Battery painted at " + scale + " DPI for " + theme.key);
+                    }
                 }
                 AtomicInteger selection = new AtomicInteger(-1);
                 DesktopNoiseSegmentedBar noise = new DesktopNoiseSegmentedBar(ui, selection::set);
@@ -842,8 +889,12 @@ public final class DesktopChecks {
         holder.setConnected(true, null, 0, 0, null);
         holder.featureSpec(FeatureDescriptor.findBuds(Controls.VERIF_UNTESTED, false));
         holder.featureValue(FeatureId.WEAR_STATUS, DesktopCoreBridge.WEAR_NONE);
-        assertTrue(DesktopSession.canRingFindBuds(holder.view(), 3, 7, 7), "Confirmed local action allows a valid target");
-        for (int wear : new int[] {DesktopCoreBridge.WEAR_LEFT, DesktopCoreBridge.WEAR_RIGHT, DesktopCoreBridge.WEAR_BOTH}) {
+        assertTrue(!DesktopSession.canRingFindBuds(holder.view(), 3, 7, 7), "An untested descriptor cannot ring");
+        holder.featureSpec(FeatureDescriptor.findBuds(Controls.VERIF_REAL, false));
+        assertTrue(!DesktopSession.canRingFindBuds(holder.view(), 3, 7, 7), "Protocol verification alone does not verify link-loss behavior");
+        holder.featureSpec(VerifiedFindFixture.descriptor());
+        assertTrue(DesktopSession.canRingFindBuds(holder.view(), 3, 7, 7), "Verified fake driver can ring");
+        for (int wear : new int[] {DesktopCoreBridge.WEAR_UNKNOWN, DesktopCoreBridge.WEAR_LEFT, DesktopCoreBridge.WEAR_RIGHT, DesktopCoreBridge.WEAR_BOTH}) {
             holder.featureValue(FeatureId.WEAR_STATUS, wear);
             assertTrue(!DesktopSession.canRingFindBuds(holder.view(), 3, 7, 7), "Protocol actor blocks current in-ear status " + wear);
         }
@@ -852,6 +903,76 @@ public final class DesktopChecks {
         assertTrue(!DesktopSession.canRingFindBuds(holder.view(), 4, 7, 7), "Unknown target rejected");
         holder.disconnect();
         assertTrue(!DesktopSession.canRingFindBuds(holder.view(), 3, 7, 7), "Disconnect blocks pending ring");
+
+        class Port implements DesktopFindBuds.Port {
+            long now = 1_000_400;
+            long due;
+            int warnings;
+            Runnable timer, flushed;
+            final List<Integer> writes = new ArrayList<>();
+            public long nowMs() { return now; }
+            public void later(Runnable work, long delay) {
+                assertTrue(timer == null, "Only one desktop find timer");
+                timer = work;
+                due = now + delay;
+            }
+            public void cancel(Runnable work) { if (timer == work) timer = null; }
+            public boolean write(int target, Runnable callback) {
+                writes.add(target);
+                flushed = callback;
+                return true;
+            }
+            public void unconfirmed() { warnings++; }
+            void fire() {
+                Runnable work = timer;
+                timer = null;
+                work.run();
+            }
+        }
+        Port p = new Port();
+        DesktopFindBuds find = new DesktopFindBuds(p);
+        FeatureDescriptor spec = VerifiedFindFixture.descriptor();
+        long requested = p.now - 400;
+        assertTrue(!find.start(spec, 3, 0, p.now - 30_000), "Actor lag cannot resurrect expired request");
+        assertTrue(find.start(spec, 3, 0, requested), "Simulated desktop start");
+        assertTrue(p.due == requested + 30_000 && !find.report(3), "Time spent in the actor queue counts");
+        p.flushed.run();
+        assertTrue(find.report(3), "Matched start");
+        Runnable oldDeadline = p.timer;
+        p.now = requested + 29_000;
+        assertTrue(!find.report(3) && !find.report(0) && !find.start(spec, 2, 0, p.now), "Repeat cannot extend or cancel");
+        p.fire();
+        assertTrue(p.due == requested + 30_000 && p.writes.size() == 1, "Early timer reschedules for the remainder");
+        p.now += 1_000;
+        p.fire();
+        assertTrue(p.writes.equals(Arrays.asList(3, 0)) && !find.report(0), "Stop at 30000, flush alone insufficient");
+        Runnable oldStop = p.timer, oldFlush = p.flushed;
+        p.flushed.run();
+        assertTrue(!find.report(3) && find.status() == FindBudsGuard.Stop.REQUESTED, "Late positive ignored");
+        find.endLink();
+        assertTrue(p.warnings == 1 && find.status() == FindBudsGuard.Stop.UNCONFIRMED, "Disconnect is not silence");
+        assertTrue(find.start(spec, 3, 0, p.now), "New session can make its own request");
+        oldFlush.run();
+        oldDeadline.run();
+        oldStop.run();
+        assertTrue(p.writes.size() == 3 && !find.report(3) && !find.report(0), "Old driver and scheduler callbacks ignored");
+        find.wear(DesktopCoreBridge.WEAR_RIGHT);
+        assertTrue(p.writes.equals(Arrays.asList(3, 0, 3, 0)), "Reinsertion stops before start ACK");
+        oldFlush.run();
+        assertTrue(!find.report(0), "Stale stop flush cannot confirm current stop");
+        p.flushed.run();
+        assertTrue(find.report(0) && find.status() == FindBudsGuard.Stop.REPORTED, "Stop report belongs to current write");
+        find.endLink();
+        assertTrue(p.warnings == 1 && p.timer == null, "Reported stop does not warn again");
+        assertTrue(find.start(spec, 1, 0, p.now), "Second connection");
+        find.stop();
+        find.stop();
+        assertTrue(p.writes.size() == 6, "Manual stop is immediate and idempotent");
+        p.now = p.due;
+        p.fire();
+        assertTrue(p.warnings == 2 && !find.start(spec, 1, 0, p.now), "Lost stop ack blocks restart");
+        find.endLink();
+        assertTrue(p.warnings == 2, "Timeout and teardown do not generate duplicate warnings");
     }
 
     private static void checkTrayBatteryIconAndLowBatteryAlerts() {

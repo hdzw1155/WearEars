@@ -39,7 +39,7 @@ final class NoisePanel implements MainPanel {
     public NoisePanel(Activity activity, final MainPanel.Actions actions) {
         this.activity = activity;
         this.actions = actions;
-        uiStyle = AppPrefs.uiStyle(activity);
+        uiStyle = NeoStyle.current(activity);
         english = AppPrefs.LANG_EN.equals(AppPrefs.lang(activity));
         card = activity.findViewById(R.id.noise_card);
         segmented = activity.findViewById(R.id.noise_seg);

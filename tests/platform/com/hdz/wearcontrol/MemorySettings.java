@@ -15,8 +15,10 @@ final class MemorySettings implements SharedPreferences {
     public float getFloat(String key, float fallback) { return (float) values.getOrDefault(key, fallback); }
     public Set<String> getStringSet(String key, Set<String> fallback) { return fallback; }
     public boolean contains(String key) { return values.containsKey(key); }
-    public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener ignored) { }
-    public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener ignored) { }
+    private final Set<OnSharedPreferenceChangeListener> listeners = new HashSet<>();
+    public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener) { listeners.add(listener); }
+    public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener) { listeners.remove(listener); }
+    int observerCount() { return listeners.size(); }
 
     public Editor edit() {
         return new Editor() {
@@ -31,10 +33,17 @@ final class MemorySettings implements SharedPreferences {
             public Editor remove(String k) { updates.put(k, null); return this; }
             public Editor clear() { clear = true; return this; }
             public void apply() {
-                if (clear) values.clear();
+                Set<String> changed = new HashSet<>();
+                if (clear) {
+                    changed.addAll(values.keySet());
+                    values.clear();
+                }
                 updates.forEach((key, value) -> {
+                    if (!Objects.equals(values.get(key), value)) changed.add(key);
                     if (value == null) values.remove(key); else values.put(key, value);
                 });
+                for (String key : changed) for (OnSharedPreferenceChangeListener listener : new ArrayList<>(listeners))
+                    listener.onSharedPreferenceChanged(MemorySettings.this, key);
             }
             public boolean commit() { apply(); return !rejectDiskWrite; }
         };

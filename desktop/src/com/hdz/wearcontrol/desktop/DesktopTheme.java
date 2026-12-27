@@ -15,7 +15,16 @@ enum DesktopTheme {
             0x4C8DFF, 0x3A80F5, 0xFA5151, 0x1B2436, 0xFF9F0A, 0xFFFFFF, 19),
     LIQUID("liquid", "新液位", "New Liquid",
             0x000000, 0x111A16, 0x254436, 0xFFFFFF, 0xB8D8CA, 0x7EA393,
-            0x5EDDA6, 0x22996A, 0xF0524F, 0x182620, 0xFFB547, 0xFFFFFF, 19);
+            0x5EDDA6, 0x22996A, 0xF0524F, 0x182620, 0xFFB547, 0xFFFFFF, 19),
+    GLASS("glass", "玻璃", "Glass",
+            0xE7F1FE, 0xF5F9FF, 0xB9CDE6, 0x0D203B, 0x334A68, 0x536986,
+            0x005CCA, 0x0962D6, 0xBA2E3C, 0xE2ECF9, 0x995100, 0xFFFFFF, 24),
+    GLASS_NIGHT("glass_night", "玻璃", "Glass",
+            0x091628, 0x152A46, 0x425E83, 0xF2F7FF, 0xC7D8F2, 0xA1B6D4,
+            0x80BFFF, 0x1263CF, 0xFFA6AC, 0x243B5A, 0xFFD17C, 0xFFFFFF, 24);
+
+    boolean glass() { return this == GLASS || this == GLASS_NIGHT; }
+    boolean night() { return this == GLASS_NIGHT; }
 
     static final Color INK = new Color(0x111317);
     static final Color CHROME_YELLOW = new Color(0xF6C100);

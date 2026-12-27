@@ -58,6 +58,8 @@ public class ArcIndicatorView extends View {
     private int colorStyle = AppPrefs.SCROLL_COLOR_DYNAMIC;
 
     private final float inset;
+    private final boolean glass, staticGlass;
+    private final LinearGradient glassGradient;
     private ScrollView target;
     private View content;
     private boolean listening, active = true, animating;
@@ -111,6 +113,12 @@ public class ArcIndicatorView extends View {
         try { stroke = sizes.getDimension(0, stroke); }
         finally { sizes.recycle(); }
         inset = Math.max(INSET_DP * density, stroke / 2f + density);
+        int style = NeoStyle.current(context);
+        glass = StyleChoice.glass(style);
+        staticGlass = glass && !NeoStyle.motion(context,style);
+        glassGradient = glass ? new LinearGradient(0,0,0,1,
+                NeoStyle.light(style) ? 0xFF40586B : 0xFFC3F6FF,
+                NeoStyle.light(style) ? 0xFF809CAD : 0xFFFFFFFF,Shader.TileMode.MIRROR) : null;
         rail.setStyle(Paint.Style.STROKE);
         rail.setStrokeCap(Paint.Cap.ROUND);
         rail.setStrokeWidth(stroke);
@@ -167,7 +175,7 @@ public class ArcIndicatorView extends View {
     }
 
     private boolean canAnimate() {
-        return active && target != null && isAttachedToWindow() && isShown()
+        return active && !staticGlass && target != null && isAttachedToWindow() && isShown()
                 && getWindowVisibility() == VISIBLE && hasWindowFocus();
     }
 
@@ -283,7 +291,14 @@ public class ArcIndicatorView extends View {
 
     private void applyThumbGradient(float pos, float top, float bottom) {
         float length = Math.max(1f, bottom - top);
-        if (colorStyle == AppPrefs.SCROLL_COLOR_CLASSIC) {
+        if (glass) {
+            float offset = colorStyle == AppPrefs.SCROLL_COLOR_DYNAMIC ? .72f*pos : 0f;
+            gradientMatrix.setScale(1f,length);
+            gradientMatrix.postTranslate(0,top-length*offset);
+            glassGradient.setLocalMatrix(gradientMatrix);
+            thumb.setShader(glassGradient);
+            rail.setColor(0xFF91B2C8);
+        } else if (colorStyle == AppPrefs.SCROLL_COLOR_CLASSIC) {
             gradientMatrix.setScale(1f, length);
             gradientMatrix.postTranslate(0f, top - length * pos * 0.8f);
             classicGradient.setLocalMatrix(gradientMatrix);

@@ -29,6 +29,7 @@ final class TileStore {
     private static final String KEY_CHARGE = "tile_charge";
     private static final String KEY_MODE = "tile_mode";
     private static final String KEY_QS_CONNECTED = "qs_tile_connected";
+    private static final String KEY_QS_SEEN = "qs_tile_seen";
     /** 最近一次连接的驱动能力位: 磁贴靠它决定显示哪些区 */
     private static final String KEY_CAPS = "tile_caps";
     /** 最近一次连接的驱动验证等级 */
@@ -112,7 +113,7 @@ final class TileStore {
         TileSnapshot snapshot = readOrEmpty(ctx);
         try {
             String pinned = AppPrefs.deviceAddress(ctx);
-            boolean connected = prefs(ctx).getBoolean(KEY_QS_CONNECTED, false)
+            boolean connected = !address.isEmpty() && prefs(ctx).getBoolean(KEY_QS_CONNECTED, false)
                     && (pinned.isEmpty() || pinned.equalsIgnoreCase(address));
             return snapshot.forConnection(connected ? LinkState.CONNECTED : LinkState.DISCONNECTED);
         } catch (RuntimeException unreadable) {
@@ -120,12 +121,34 @@ final class TileStore {
         }
     }
 
+    static synchronized QuickTileState shade(Context ctx, QuickTileState.Status access) {
+        if (access != QuickTileState.Status.CONNECTED) return new QuickTileState(access, null, 0);
+        return new QuickTileState(access, readForQuickSettings(ctx), observations(prefs(ctx)));
+    }
+
+    // A disconnected device keeps its historical Wear / launcher snapshot. The shade needs
+    // per-field evidence so a new left-only report cannot resurrect an old right level.
+    private static int observations(SharedPreferences prefs) {
+        try { return prefs.getInt(KEY_QS_SEEN, 0); }
+        catch (ClassCastException malformed) {
+            android.util.Log.w("TileStore", "Discarding invalid shade evidence", malformed);
+            prefs.edit().remove(KEY_QS_SEEN).apply();
+            return 0;
+        }
+    }
+
+    private static void seen(SharedPreferences prefs, int mask) {
+        if (mask != observations(prefs)) prefs.edit().putInt(KEY_QS_SEEN, mask).apply();
+    }
+
     /** Records an observation from the existing control session or a system Bluetooth event. */
     static synchronized void noteQuickSettingsConnection(Context ctx, String address, boolean connected) {
         SharedPreferences prefs = prefs(ctx);
         if (address != null && (address.isEmpty() || !address.equalsIgnoreCase(deviceAddress(ctx)))) return;
+        if (!connected) seen(prefs, 0);
         if (prefs.getBoolean(KEY_QS_CONNECTED, false) != connected) {
             prefs.edit().putBoolean(KEY_QS_CONNECTED, connected).apply();
+            PhoneWidgetStore.changed(ctx);
         }
     }
 
@@ -160,6 +183,7 @@ final class TileStore {
         int nc = TileSnapshot.saneBattery(c);
         int nf = TileSnapshot.saneChargeFlags(chargeFlags);
         SharedPreferences p = prefs(ctx);
+        int mask = QuickTileState.parts(observations(p), nl, nr, complete);
         if (!complete) {
             if (nl < 0) nl = p.getInt(KEY_BATT_L, -1);
             if (nr < 0) nr = p.getInt(KEY_BATT_R, -1);
@@ -170,14 +194,17 @@ final class TileStore {
                 && p.getInt(KEY_BATT_R, TileSnapshot.UNKNOWN) == nr
                 && p.getInt(KEY_BATT_C, TileSnapshot.UNKNOWN) == nc
                 && p.getInt(KEY_CHARGE, TileSnapshot.UNKNOWN) == nf) {
+            seen(p, mask);
             return false;
         }
         p.edit()
+                .putInt(KEY_QS_SEEN, mask)
                 .putInt(KEY_BATT_L, nl)
                 .putInt(KEY_BATT_R, nr)
                 .putInt(KEY_BATT_C, nc)
                 .putInt(KEY_CHARGE, nf)
                 .apply();
+        PhoneWidgetStore.changed(ctx);
         return true;
     }
 
@@ -190,8 +217,13 @@ final class TileStore {
         int nt = TileSnapshot.saneBattery(total);
         if (nt < 0) return false;
         SharedPreferences p = prefs(ctx);
-        if (p.getInt(KEY_BATT_TOTAL, TileSnapshot.UNKNOWN) == nt) return false;
-        p.edit().putInt(KEY_BATT_TOTAL, nt).apply();
+        int mask = observations(p) | QuickTileState.TOTAL;
+        if (p.getInt(KEY_BATT_TOTAL, TileSnapshot.UNKNOWN) == nt) {
+            seen(p, mask);
+            return false;
+        }
+        p.edit().putInt(KEY_QS_SEEN, mask).putInt(KEY_BATT_TOTAL, nt).apply();
+        PhoneWidgetStore.changed(ctx);
         return true;
     }
 
@@ -199,8 +231,13 @@ final class TileStore {
     static synchronized boolean saveMode(Context ctx, int mode) {
         SharedPreferences p = prefs(ctx);
         if (mode < TileSnapshot.UNKNOWN || mode > TwsClient.MODE_TRANS) return false;
-        if (p.getInt(KEY_MODE, TileSnapshot.UNKNOWN) == mode) return false;
-        p.edit().putInt(KEY_MODE, mode).apply();
+        int mask = observations(p) | QuickTileState.MODE;
+        if (p.getInt(KEY_MODE, TileSnapshot.UNKNOWN) == mode) {
+            seen(p, mask);
+            return false;
+        }
+        p.edit().putInt(KEY_QS_SEEN, mask).putInt(KEY_MODE, mode).apply();
+        PhoneWidgetStore.changed(ctx);
         return true;
     }
 
@@ -227,6 +264,7 @@ final class TileStore {
             return false;
         }
         p.edit().putInt(KEY_CAPS, caps).putInt(KEY_VERIF, verifLevel).apply();
+        PhoneWidgetStore.changed(ctx);
         return true;
     }
 
@@ -241,7 +279,7 @@ final class TileStore {
         boolean sameDevice = address.equals(p.getString("tile_address", ""));
         if (!sameDevice) {
             e.remove(KEY_BATT_L).remove(KEY_BATT_R).remove(KEY_BATT_C).remove(KEY_BATT_TOTAL)
-                    .remove(KEY_CHARGE).remove(KEY_MODE).remove(KEY_LAST_OK).remove(KEY_QS_CONNECTED)
+                    .remove(KEY_CHARGE).remove(KEY_MODE).remove(KEY_LAST_OK).remove(KEY_QS_CONNECTED).remove(KEY_QS_SEEN)
                     .remove("tile_pending").remove("tile_pending_until");
         } else {
             caps = TileSnapshot.displayCaps(p.getInt(KEY_CAPS, 0), caps, potentialCaps);
@@ -249,12 +287,14 @@ final class TileStore {
         if (name == null || name.isEmpty()) name = sameDevice ? p.getString(KEY_NAME, defaultName(ctx)) : defaultName(ctx);
         e.putString("tile_address", address).putString(KEY_NAME, name)
                 .putInt(KEY_CAPS, caps).putInt(KEY_VERIF, verif).apply();
+        PhoneWidgetStore.changed(ctx);
     }
 
     /** 乐观显示单独存储；失败时只撤销 pending，不写回另一笔未确认的模式。 */
     static synchronized void pending(Context ctx, int mode) {
         prefs(ctx).edit().putInt("tile_pending", mode)
                 .putLong("tile_pending_until", mode < 0 ? 0L : System.currentTimeMillis() + 12000L).apply();
+        PhoneWidgetStore.changed(ctx);
         pushNow(ctx);
     }
 

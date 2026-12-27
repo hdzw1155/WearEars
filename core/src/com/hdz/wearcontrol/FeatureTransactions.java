@@ -10,23 +10,23 @@ import java.util.function.BooleanSupplier;
  * Main-actor owned; only receipt(), dispatched(), claim(), and written() touch the protocol actor.
  */
 final class FeatureTransactions {
-    interface Host {
+    interface Host extends FindBudsGuard.Scheduler {
         boolean live();
+        default boolean canStartFind(int target) { return false; }
+        default void stopUnconfirmed() {}
         boolean writable(FeatureId id, int value);
         default boolean featureReady(FeatureId id) { return true; }
         Integer currentValue(FeatureId id);
         void read(FeatureId id);
         void write(FeatureId id, int value, BooleanSupplier claim, Runnable flushed);
-        void later(Runnable work, long delay);
-        void cancel(Runnable work);
         void changed(FeatureId id, int value, boolean active, boolean success);
     }
 
     static final long TIMEOUT = 7000L;
-    static final long FIND_TIMEOUT = 4000L;
-    static final long FIND_RING_MAX_MS = 30000L;
+    static final long FIND_TIMEOUT = FindBudsGuard.STOP_ACK_MS;
+    static final long FIND_RING_MAX_MS = FindBudsGuard.MAX_MS;
     static final long READBACK_DELAY_MS = 1000L;
-    private static final int WEAR_UNKNOWN = -1, WEAR_LEFT = 1, WEAR_RIGHT = 2, WEAR_BOTH = 3;
+    private static final int WEAR_UNKNOWN = DeviceState.WEAR_UNKNOWN;
 
     private enum Phase { WAIT, QUEUED, WRITING, SENT }
 
@@ -49,10 +49,12 @@ final class FeatureTransactions {
     private final EnumMap<FeatureId, Integer> unresolved = new EnumMap<>(FeatureId.class);
     private int wearStatus = WEAR_UNKNOWN;
     private boolean findRinging;
-    private Runnable findAutoStop;
+    private volatile Request findIntent;
+    private final FindBudsGuard guard;
 
     FeatureTransactions(Host host) {
         this.host = host;
+        guard = new FindBudsGuard(host, this::stopFindBuds);
     }
 
     synchronized boolean busy() {
@@ -73,6 +75,10 @@ final class FeatureTransactions {
         return findRinging;
     }
 
+    FindBudsGuard.Stop findStopStatus() { return guard.stopStatus(); }
+    Request findIntent() { return findIntent; }
+    void checkDeadline() { guard.checkDeadline(); }
+
     synchronized Request receipt(FeatureId id) {
         return id == null ? null : lanes.get(id);
     }
@@ -82,8 +88,11 @@ final class FeatureTransactions {
     }
 
     boolean begin(FeatureId id, int value) {
-        if (id == null) return false;
-        if (id == FeatureId.FIND_MY_BUDS && value > 0 && anyBudInEar(wearStatus)) return false;
+        if (id == null || (id == FeatureId.FIND_MY_BUDS && value < 0)) return false;
+        boolean startFind = id == FeatureId.FIND_MY_BUDS && value > 0;
+        long requested = startFind ? host.nowMs() : 0;
+        if (startFind && (value > 3 || findRinging || busy(id) || FindBudsGuard.inEar(wearStatus)
+                || !host.canStartFind(value))) return false;
         if (host.live() && !host.writable(id, value)) return false;
 
         Request old;
@@ -91,6 +100,7 @@ final class FeatureTransactions {
         synchronized (this) {
             old = lanes.get(id);
             if (old != null && old.value == value) return false;
+            if (startFind && !guard.armAt(requested)) return false;
             lanes.put(id, next);
             next.force = unresolved.containsKey(id);
         }
@@ -101,16 +111,17 @@ final class FeatureTransactions {
             cancelLane(FeatureId.HEAD_TRACKING);
         }
         if (id == FeatureId.FIND_MY_BUDS) {
+            findIntent = next;
             if (value > 0) {
                 findRinging = true;
             } else {
-                stopFindAutoTimer();
+                guard.requestStop();
                 findRinging = false;
             }
         }
 
-        host.changed(id, value, true, false);
         next.timer = () -> timeout(next);
+        host.changed(id, value, true, false);
         if (host.live()) startLane(next);
         return true;
     }
@@ -156,11 +167,10 @@ final class FeatureTransactions {
             return;
         }
         if (r.id == FeatureId.FIND_MY_BUDS && r.value > 0) {
-            if (anyBudInEar(wearStatus)) {
+            if (wearStatus != DeviceState.WEAR_NONE || !host.canStartFind(r.value) || !guard.withinDeadline()) {
                 finish(r.id, false);
                 return;
             }
-            armFindAutoTimer();
         }
         host.cancel(r.timer);
         host.later(r.timer, r.id == FeatureId.FIND_MY_BUDS ? FIND_TIMEOUT : TIMEOUT);
@@ -184,6 +194,7 @@ final class FeatureTransactions {
 
     private synchronized boolean claim(Request r) {
         if (lanes.get(r.id) != r || r.phase != Phase.QUEUED) return false;
+        if (r.id == FeatureId.FIND_MY_BUDS && r.value > 0 && !guard.withinDeadline()) return false;
         r.phase = Phase.WRITING;
         unresolved.put(r.id, r.value);
         return true;
@@ -205,14 +216,24 @@ final class FeatureTransactions {
         }
     }
 
+    /** Check before publishing to DeviceState as well as before completing a transaction.
+     * A native packet which cannot be attributed to the current write is not a new request. */
+    synchronized boolean acceptsFindReport(Request request, int value, boolean afterSend) {
+        return afterSend && dispatched(request) && lanes.get(FeatureId.FIND_MY_BUDS) == request
+                && request.value == value && (value == 0 ? guard.stopStatus() == FindBudsGuard.Stop.REQUESTED
+                : findRinging && guard.withinDeadline());
+    }
+
     void report(Request receipt, FeatureId id, int value, boolean afterSend) {
-        if (id == FeatureId.WEAR_STATUS) onWearStatus(value);
+        if (id == FeatureId.WEAR_STATUS && (receipt == null || receipt(id) == receipt)) onWearStatus(value);
         if (id == FeatureId.FIND_MY_BUDS) {
+            if (!acceptsFindReport(receipt, value, afterSend)) {
+                if (receipt != null && receipt == receipt(id)) guard.checkDeadline();
+                return;
+            }
             if (value == 0) {
-                onFindBudsStopped();
-            } else if (value > 0) {
-                findRinging = true;
-                armFindAutoTimer();
+                guard.reportStop();
+                findIntent = null;
             }
         }
         synchronized (this) {
@@ -231,53 +252,37 @@ final class FeatureTransactions {
 
     void onWearStatus(int status) {
         wearStatus = status;
-        if (anyBudInEar(status) && (findRinging || pending(FeatureId.FIND_MY_BUDS) > 0)) {
-            stopFindBuds();
-        }
-    }
-
-    void onFindBudsStopped() {
-        Request activeFind = receipt(FeatureId.FIND_MY_BUDS);
-        if (activeFind == null || activeFind.value == 0) {
-            stopFindAutoTimer();
-            findRinging = false;
-        }
+        guard.wear(status);
     }
 
     void stopFindBuds() {
-        Integer cur = host.currentValue(FeatureId.FIND_MY_BUDS);
-        boolean shouldStop = findRinging || pending(FeatureId.FIND_MY_BUDS) > 0 || (cur != null && cur > 0);
-        stopFindAutoTimer();
+        FeatureId id = FeatureId.FIND_MY_BUDS;
+        Integer cur = host.currentValue(id);
+        Request active = receipt(id);
+        if (active != null && active.value == 0) return;
+        if (!findRinging && (cur == null || cur <= 0) && !guard.needsStop()) return;
+        // Cancellation and the protocol actor's claim must be ordered under the same lock.
+        boolean cancelled = false;
+        synchronized (this) {
+            if (active != null && (active.phase == Phase.WAIT || active.phase == Phase.QUEUED)
+                    && (cur == null || cur <= 0)) {
+                lanes.remove(id);
+                unresolved.remove(id);
+                cancelled = true;
+            }
+        }
+        guard.clear();
         findRinging = false;
-        if (!shouldStop) return;
-        Request activeFind = receipt(FeatureId.FIND_MY_BUDS);
-        if ((cur == null || cur <= 0) && activeFind != null && activeFind.value > 0
-                && activeFind.phase != Phase.WRITING && activeFind.phase != Phase.SENT) {
-            cancelLane(FeatureId.FIND_MY_BUDS);
+        if (cancelled) {
+            findIntent = null;
+            cancelTimers(active);
+            host.changed(id, active.value, false, false);
             return;
         }
-        if (host.writable(FeatureId.FIND_MY_BUDS, 0)) {
-            begin(FeatureId.FIND_MY_BUDS, 0);
-        } else {
-            cancelLane(FeatureId.FIND_MY_BUDS);
-        }
-    }
-
-    private void armFindAutoTimer() {
-        stopFindAutoTimer();
-        Runnable task = () -> {
-            findAutoStop = null;
-            stopFindBuds();
-        };
-        findAutoStop = task;
-        host.later(task, FIND_RING_MAX_MS);
-    }
-
-    private void stopFindAutoTimer() {
-        if (findAutoStop != null) {
-            host.cancel(findAutoStop);
-            findAutoStop = null;
-        }
+        guard.requestStop();
+        if (host.live() && host.writable(id, 0) && begin(id, 0)) return;
+        cancelLane(id);
+        if (guard.failStop()) host.stopUnconfirmed();
     }
 
     private void timeout(Request r) {
@@ -289,9 +294,36 @@ final class FeatureTransactions {
 
     void abortQueued(FeatureId id, BooleanSupplier claim) {
         if (id != null && claim != null && claim.getAsBoolean()) {
-            synchronized (this) { unresolved.remove(id); }
+            // claim() reserves the write, but an aborted queue never touched the driver.
+            synchronized (this) {
+                unresolved.remove(id);
+                Request r = lanes.get(id);
+                if (r != null) r.phase = Phase.QUEUED;
+            }
             finish(id, false);
         }
+    }
+
+    // A fresh binding may keep ordinary waiting lanes, never a prior find request.
+    void findLinkEnded() {
+        Request r;
+        synchronized (this) {
+            r = lanes.remove(FeatureId.FIND_MY_BUDS);
+            unresolved.remove(FeatureId.FIND_MY_BUDS);
+        }
+        endFind(r);
+        if (r != null) {
+            cancelTimers(r);
+            host.changed(r.id, r.value, false, false);
+        }
+    }
+
+    private void endFind(Request r) {
+        if (r != null && r.value > 0 && (r.phase == Phase.WAIT || r.phase == Phase.QUEUED)) guard.clear();
+        findIntent = null;
+        findRinging = false;
+        wearStatus = WEAR_UNKNOWN;
+        if (guard.endLink()) host.stopUnconfirmed();
     }
 
     void linkEnded() {
@@ -301,9 +333,7 @@ final class FeatureTransactions {
             active = new ArrayList<>(lanes.values());
             lanes.clear();
         }
-        stopFindAutoTimer();
-        findRinging = false;
-        wearStatus = WEAR_UNKNOWN;
+        endFind(findIntent);
         for (Request r : active) {
             cancelTimers(r);
             host.changed(r.id, r.value, false, false);
@@ -331,18 +361,17 @@ final class FeatureTransactions {
         cancelTimers(r);
         if (id == FeatureId.FIND_MY_BUDS && r.value > 0 && !success
                 && (r.phase == Phase.WAIT || r.phase == Phase.QUEUED)) {
-            stopFindAutoTimer();
+            guard.clear();
+            findIntent = null;
             findRinging = false;
         }
+        if (id == FeatureId.FIND_MY_BUDS && r.value == 0 && !success
+                && guard.failStop()) host.stopUnconfirmed();
         host.changed(r.id, r.value, false, success);
     }
 
     private synchronized void cancelTimers(Request r) {
         if (r.timer != null) host.cancel(r.timer);
         if (r.readback != null) host.cancel(r.readback);
-    }
-
-    private static boolean anyBudInEar(int status) {
-        return status == WEAR_LEFT || status == WEAR_RIGHT || status == WEAR_BOTH;
     }
 }

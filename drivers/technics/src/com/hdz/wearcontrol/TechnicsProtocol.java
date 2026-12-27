@@ -3,13 +3,15 @@ package com.hdz.wearcontrol;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 
 /** Technics EAH-AZ 的 RACE 子集，不适用于 EAH-A800 头戴式耳机。 */
 final class TechnicsProtocol {
+    private static final java.util.regex.Pattern MODEL_NAME = java.util.regex.Pattern.compile(
+            "(technics)?(eah)?az(40|40m2|60|60m2|70w|80|100)");
+
     static boolean matches(String name) {
-        String n = name == null ? "" : name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
-        return n.matches("(technics)?(eah)?az(40|40m2|60|60m2|70w|80|100)");
+        String n = name == null ? "" : ModelName.ascii(name);
+        return MODEL_NAME.matcher(n).matches();
     }
 
     static byte[] command(int id, byte... data) {

@@ -165,6 +165,68 @@ public final class PlatformChecks {
         check(full.failures == 1 && full.notifications.size() <= 8, "real producer overflow has a bounded queue");
     }
 
+    private static void glassSettings() {
+        Context c = new Context();
+        MemorySettings p = new MemorySettings();
+        c.preferences = p;
+        check(AppPrefs.uiStyle(c) == StyleChoice.GLASS && !AppPrefs.glassStill(c) && !AppPrefs.glassOpaque(c)
+                && !AppPrefs.glassOverexpose(c) && AppPrefs.glassAppearance(c) == AppPrefs.GLASS_AUTO,
+                "Ocean is the default theme and Easter Egg stays off by default");
+        check(AppPrefs.glassMaterial(c) == AppPrefs.GLASS_MAT_LENS, "default lens");
+        AppPrefs.setGlassOverexpose(c, true);
+        Context reopened = new Context();
+        reopened.preferences = p;
+        check(AppPrefs.glassOverexpose(reopened), "Overexposure Easter Egg stays on until manually disabled");
+        AppPrefs.setGlassOverexpose(c, false);
+        AppPrefs.toggleGlass(c, false);
+        check(AppPrefs.uiStyle(reopened) == StyleChoice.MINIMAL, "switching from default Ocean falls back to Minimal");
+        for (int material = 0; material < 4; material++) {
+            AppPrefs.setGlassMaterial(c, material);
+            for (int appearance = 0; appearance < 4; appearance++) {
+                AppPrefs.setGlassAppearance(c, appearance);
+                check(AppPrefs.glassAppearance(reopened) == appearance
+                        && AppPrefs.glassMaterial(reopened) == material
+                        && AppPrefs.uiStyle(reopened) == StyleChoice.MINIMAL, "independent Glass preferences");
+            }
+        }
+        p.edit().putString("glass_material", "old").putInt("glass_appearance", 77).apply();
+        check(AppPrefs.glassMaterial(c) == AppPrefs.GLASS_MAT_LENS
+                && AppPrefs.glassAppearance(c) == AppPrefs.GLASS_AUTO, "safe legacy preferences");
+        p.edit().putInt("glass_opaque", 1).putString("glass_still", "true")
+                .putString("glass_appearance", "legacy").apply();
+        check(!AppPrefs.glassOpaque(c) && !AppPrefs.glassStill(c)
+                && AppPrefs.glassAppearance(c) == AppPrefs.GLASS_AUTO, "wrong preference types");
+        for (int style : new int[]{3, 4, 5, 6}) {
+            AppPrefs.setUiStyle(c, style);
+            AppPrefs.setTileStyle(c, StyleChoice.SUPREME);
+            AppPrefs.toggleGlass(c, false);
+            check(AppPrefs.uiStyle(c) == style, "turning off twice does not reset a legacy theme");
+            AppPrefs.toggleGlass(c, true);
+            AppPrefs.toggleGlass(c, true);
+            check(AppPrefs.uiStyle(c) == StyleChoice.GLASS && AppPrefs.tileStyle(c) == StyleChoice.SUPREME,
+                    "independent tile selection survives Glass");
+            AppPrefs.setGlassAppearance(c, AppPrefs.GLASS_NIGHT);
+            AppPrefs.setGlassOpaque(c, true);
+            AppPrefs.setGlassStill(c, true);
+            AppPrefs.setTileStyle(c, StyleChoice.FOLLOW);
+            Context restart = new Context();
+            restart.preferences = p;
+            check(AppPrefs.tileStyle(restart) == StyleChoice.GLASS && AppPrefs.glassStill(restart)
+                    && AppPrefs.glassOpaque(restart) && AppPrefs.glassAppearance(restart) == AppPrefs.GLASS_NIGHT,
+                    "automatic tile and accessibility preferences survive restart");
+            AppPrefs.toggleGlass(restart, false);
+            check(AppPrefs.uiStyle(c) == style && AppPrefs.tileStyle(c) == style,
+                    "disable Glass restores the exact previous theme and follows it");
+            AppPrefs.setTileStyle(c, StyleChoice.GLASS);
+            check(AppPrefs.tileStyle(c) == StyleChoice.GLASS && AppPrefs.uiStyle(c) == style,
+                    "Glass tile alone cannot switch the watch UI");
+        }
+        p.edit().putInt("ui_before_glass", StyleChoice.GLASS).putInt("ui_style", StyleChoice.GLASS).apply();
+        AppPrefs.toggleGlass(c, false);
+        check(AppPrefs.uiStyle(c) == StyleChoice.MINIMAL, "broken prior setting cannot trap user in Glass");
+        check(!AppPrefs.hasDisclaimer(c) && !AppPrefs.connectionCard(c), "no implicit consent or overlay");
+    }
+
     private static void consent() {
         final String address = "00:00:00:00:00:01";
         Context c = new Context();
@@ -253,7 +315,7 @@ public final class PlatformChecks {
     }
 
     public static void main(String[] args) {
-        platform(30); platform(33); platform(34); api33DualNotificationGuard(); setupFailures(); consent();
+        platform(30); platform(33); platform(34); api33DualNotificationGuard(); setupFailures(); consent(); glassSettings();
         System.out.println("PASS " + checks + " Android GATT and persisted consent checks");
     }
 }

@@ -54,6 +54,8 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
     private final Handler ui = new Handler(Looper.getMainLooper());
     private ControlHub client;
     private MainPanels panels;
+    private GlassHome glass;
+    private boolean curGlassMotion, curGlassOverexpose;
     /** 旋转表冠/触摸表圈的滚动容器(事件若没人消费会冒泡到 Activity, 由这里接住) */
     private AppScrollView scrollView;
     /** 贴屏幕右缘的弧形指示条: 独立覆盖层, 不随内容滚动 */
@@ -78,7 +80,7 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
     private View ctaReconnect;
 
     /** 当前界面风格/语言/形态/协同模式: onResume 里与之对比, 变了就 recreate 立即生效 */
-    private int curUiStyle;
+    private int curUiStyle, curGlassMaterial, curGlassAppearance;
     private String curLang;
     private int curHostForm;
     private int curMeshMode;
@@ -182,6 +184,7 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
     private View disclaimerRow;
 
     private int pendingMode = -1;
+    private final int[] batteryLevels = new int[3];
     private Runnable tempSubTask;
     private boolean connecting;
     private String deviceName = "";
@@ -207,7 +210,13 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        curUiStyle = AppPrefs.uiStyle(this);
+        curUiStyle = NeoStyle.current(this);
+        if (StyleChoice.glass(curUiStyle)) {
+            curGlassMaterial = AppPrefs.glassMaterial(this);
+            curGlassAppearance = AppPrefs.glassAppearance(this);
+            curGlassMotion = NeoStyle.motion(this,curUiStyle);
+            curGlassOverexpose = AppPrefs.glassOverexpose(this);
+        }
         curLang = AppPrefs.lang(this);
         int formOverride = AppPrefs.hostFormOverride(this);
         curHostForm = DeviceForm.resolveForm(this, formOverride);
@@ -227,11 +236,15 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
             neo = AppPrefs.isNeo(curUiStyle);
             lightUi = supreme || NeoStyle.light(curUiStyle);
             stateColor = colIdle();
+            if (StyleChoice.glass(curUiStyle)) requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
             if (neo) {
                 setTheme(NeoStyle.theme(curUiStyle));
             }
             setContentView(supreme ? R.layout.activity_main_supreme
                     : R.layout.activity_main_neo);
+        }
+        if (!hudMode && StyleChoice.glass(curUiStyle)) {
+            glass = new GlassHome(this, curUiStyle, curMeshMode == LocalMeshManager.MODE_CLIENT);
         }
         applyPhoneWindowChrome();
 
@@ -358,7 +371,7 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
 
         dot = (StatusDotView) findViewById(R.id.status_dot);
         if (dot != null) {
-            if (lightUi) {
+            if (supreme) {
                 dot.setDiamond(true);
                 dot.setDotState(colIdle(), true);
             }
@@ -396,8 +409,8 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
             });
         }
 
+        // onResume binds the first complete state before the first draw.
         panels = new MainPanels(this, this);
-        renderPanels();
         wireListeners();
         if (hudMode) {
             setupSwissHudSplit();
@@ -485,7 +498,7 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
         if (getResources().getConfiguration().isScreenRound()) {
             return;
         }
-        int barCol = lightUi ? (neo ? 0xFFF4F2EC : 0xFFF4F3EE) : 0xFF000000;
+        int barCol = glass != null ? NeoStyle.pageBg(curUiStyle) : lightUi ? (neo ? 0xFFF4F2EC : 0xFFF4F3EE) : 0xFF000000;
         getWindow().setStatusBarColor(barCol);
         getWindow().setNavigationBarColor(barCol);
         View decor = getWindow().getDecorView();
@@ -508,13 +521,18 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
         if (root == null) {
             return;
         }
-        final int phoneSide = (int) dp(24);
+        final int phoneSide = (int) dp(glass == null ? 24 : curHostForm == HostFormLogic.FORM_WATCH ? 12 : 16);
         final int maxColPx = curHostForm == HostFormLogic.FORM_PHONE ? DeviceForm.phoneColumnWidthPx(this) : 0;
         View neoCol = findViewById(R.id.neo_content_column);
         if (neoCol == null && scrollView != null && scrollView.getChildCount() > 0) {
             neoCol = scrollView.getChildAt(0);
         }
         final View scrollChild = neoCol;
+        View toolbar = glass != null && curHostForm != HostFormLogic.FORM_WATCH
+                ? findViewById(R.id.glass_toolbar) : null;
+        final View floatingBar = toolbar != null && scrollView != null
+                && toolbar.getParent() == scrollView.getParent() ? toolbar : null;
+        final int barTop = floatingBar == null ? 0 : floatingBar.getPaddingTop();
         final int baseScrollTop = scrollChild != null ? scrollChild.getPaddingTop() : 0;
         final int baseScrollBot = scrollChild != null ? scrollChild.getPaddingBottom() : 0;
         final View supBar = supPhoneBar;
@@ -541,8 +559,16 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
                         : phoneSide;
                 int padL = lastInsets[2] + side;
                 int padR = lastInsets[3] + side;
+                int top = baseScrollTop + lastInsets[0];
+                if (floatingBar != null) {
+                    // The previous measured height already includes the previous status bar inset.
+                    int body = floatingBar.getHeight() - floatingBar.getPaddingTop();
+                    int insetTop = barTop + lastInsets[0];
+                    top = Math.max(top,body+insetTop);
+                    floatingBar.setPadding(padL,insetTop,padR,floatingBar.getPaddingBottom());
+                }
                 if (scrollChild != null) {
-                    scrollChild.setPadding(padL, baseScrollTop + lastInsets[0],
+                    scrollChild.setPadding(padL, top,
                             padR, baseScrollBot + lastInsets[1]);
                 }
                 if (supreme) {
@@ -573,6 +599,14 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
                 lastInsets[1] = insets.getSystemWindowInsetBottom();
                 lastInsets[2] = insets.getSystemWindowInsetLeft();
                 lastInsets[3] = insets.getSystemWindowInsetRight();
+                if (floatingBar != null) {
+                    android.graphics.Insets safe = insets.getInsets(
+                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    lastInsets[0] = Math.max(lastInsets[0],safe.top);
+                    lastInsets[1] = Math.max(lastInsets[1],safe.bottom);
+                    lastInsets[2] = Math.max(lastInsets[2],safe.left);
+                    lastInsets[3] = Math.max(lastInsets[3],safe.right);
+                }
                 syncPadding.run();
                 if (indicator != null && indicator.getVisibility() == View.VISIBLE) {
                     indicator.setPadding(0, lastInsets[0], 0, lastInsets[1]);
@@ -580,6 +614,11 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
                 return insets;
             }
         });
+        if (floatingBar != null) {
+            floatingBar.addOnLayoutChangeListener((v,l,t,r,b,oldL,oldT,oldR,oldB) -> {
+                if (b-t != oldB-oldT) syncPadding.run();
+            });
+        }
         if (maxColPx > 0) {
             root.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
                 @Override
@@ -624,8 +663,12 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
             });
         }
 
-        // 免责声明已全文铺在页面底部, 点击不再弹窗
+        // Glass keeps the full notice one tap away. First-use consent is always mandatory.
         disclaimerRow.setOnClickListener(null);
+        if (glass != null) {
+            View notice = findViewById(R.id.open_settings);
+            notice.setOnClickListener(v -> showFullNoticeInfoDialog());
+        }
         View supFullNotice = findViewById(R.id.sup_full_notice);
         if (supFullNotice != null) {
             supFullNotice.setOnClickListener(new View.OnClickListener() {
@@ -663,6 +706,8 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
 
     /** 卡片一次性的入场: alpha + 轻微上移, 只在首次创建时跑, onResume 不重播 */
     private void entryAnimation() {
+        // Glass is immediately readable on the first frame. Only changed controls animate.
+        if (glass != null) return;
         View content = getWindow().getDecorView();
         content.setAlpha(0f);
         content.animate().alpha(1f).setDuration(220).start();
@@ -672,15 +717,24 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
     protected void onResume() {
         super.onResume();
         // 设置页可能改了界面风格/语言/显示形态/多端协同模式: 回到主界面时重建一次, 立即生效
-        int style = AppPrefs.uiStyle(this);
+        int style = NeoStyle.current(this);
         String lang = AppPrefs.lang(this);
         int form = DeviceForm.resolveForm(this, AppPrefs.hostFormOverride(this));
         int meshMode = AppPrefs.meshMode(this);
-        if (style != curUiStyle || !lang.equals(curLang) || form != curHostForm || meshMode != curMeshMode) {
+        boolean glassChanged = StyleChoice.glass(style) && (curGlassMotion != NeoStyle.motion(this,style)
+                || curGlassOverexpose != AppPrefs.glassOverexpose(this)
+                || curGlassMaterial != AppPrefs.glassMaterial(this)
+                || curGlassAppearance != AppPrefs.glassAppearance(this));
+        if (style != curUiStyle || glassChanged
+                || !lang.equals(curLang) || form != curHostForm || meshMode != curMeshMode) {
+            if (scrollView != null && style != curUiStyle) scrollView.setSaveEnabled(false);
             recreate();
             return;
         }
         resumed = true;
+        PhoneWidgetStore.changed(this);
+        PeerBatterySync.resume(this);
+        if (glass != null) glass.active(hasWindowFocus());
         if (scrollView != null) scrollView.setActive(true);
         if (indicator != null && curHostForm == HostFormLogic.FORM_WATCH) indicator.setActive(true);
         if (fanDeck != null) fanDeck.setActive(true);
@@ -695,12 +749,23 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
         }
         renderPanels();
         panels.resume();
+        if (glass != null) glass.refreshBentoMetrics();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (glass != null) glass.active(resumed && focused);
     }
 
     @Override
     protected void onPause() {
+        if (glass != null) glass.active(false);
         super.onPause();
         resumed = false;
+        PeerBatterySync.pause();
+        cancelPanelFrame();
+        spatialSynced = false;
         if (scrollView != null) scrollView.setActive(false);
         if (indicator != null && curHostForm == HostFormLogic.FORM_WATCH) indicator.setActive(false);
         if (fanDeck != null) fanDeck.setActive(false);
@@ -763,9 +828,10 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
         stateSub = subText == null ? "" : subText;
         if (dot != null) {
             dot.setDotState(color, hollow);
-            dot.setBreathing(breathing);
+            dot.setBreathing(glass == null && breathing);
             dot.setContentDescription(getString(textRes));
-            if (textRes == R.string.status_connected || textRes == R.string.status_mesh_connected) {
+            if (glass == null
+                    && (textRes == R.string.status_connected || textRes == R.string.status_mesh_connected)) {
                 dot.pop();
             }
         }
@@ -775,7 +841,6 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
         if (sub != null) {
             sub.setTextColor(colDim());
         }
-        setSub(stateSub);
         boolean connectedVisual = textRes == R.string.status_connected
                 || textRes == R.string.status_parked
                 || textRes == R.string.status_mesh_connected
@@ -796,6 +861,12 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
                 ((TextView) ctaReconnect).setText(R.string.cta_retry_vendor);
             ctaReconnect.setVisibility(showCta || retryManufacturer ? View.VISIBLE : View.GONE);
         }
+        if (glass != null) {
+            String title = curMeshMode == LocalMeshManager.MODE_CLIENT ? stateSub : deviceName;
+            if (textRes == R.string.status_parked && title.isEmpty()) title = TileStore.readOrEmpty(this).name;
+            glass.state(textRes, connectedVisual, title);
+        }
+        setSub(stateSub);
         lastConnState = connectedVisual;
         if (supDial != null) {
             supDial.setConnectionState(getString(textRes), stateSub, color,
@@ -803,12 +874,13 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
                             && textRes != R.string.status_connecting
                             && textRes != R.string.status_mesh_connecting);
         }
-        renderPanels();
+        requestPanelFrame();
     }
 
     private void setSub(String text) {
         String t = text == null ? "" : text;
-        if (sub != null && !t.contentEquals(sub.getText())) {
+        if (glass != null) glass.subtitle(t);
+        else if (sub != null && !t.contentEquals(sub.getText())) {
             sub.setText(t);
         }
         if (supDial != null) {
@@ -838,6 +910,7 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
                 chip.setVisibility(View.GONE);
             } else {
                 chip.setText(text);
+                if (glass != null) glass.fitBadge(chip);
                 chip.setVisibility(View.VISIBLE);
             }
         }
@@ -856,7 +929,8 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
                     getString(R.string.sub_no_perm_action));
             if (!permPrompted) {
                 permPrompted = true;
-                requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN}, REQ_PERM);
+                requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN,
+                        Manifest.permission.BLUETOOTH_ADVERTISE}, REQ_PERM);
             }
             return;
         }
@@ -870,6 +944,7 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
 
     private void onReconnectTapped() {
         haptic(HapticFeedbackConstants.KEYBOARD_TAP);
+        if (glass != null && glass.openBluetoothSettings()) return;
         if (curMeshMode == LocalMeshManager.MODE_CLIENT) {
             if (stateRes == R.string.status_mesh_unconfigured) {
                 startActivity(DeveloperSettingsActivity.intent(this));
@@ -914,12 +989,12 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
 
     private void showSession() {
         ControlHub shared = ControlHub.get(this);
-        renderPanels();
         if (!shared.isConnected()) clearData();
+        else requestPanelFrame();
     }
 
     private void spinRefreshIcon() {
-        if (!neo) return;
+        if (!neo || glass != null && !curGlassMotion) return;
         View header = findViewById(R.id.neo_classic_header);
         boolean classicHeader = header != null && header.getVisibility() == View.VISIBLE;
         View icon = findViewById(classicHeader ? R.id.refresh_card : R.id.refresh);
@@ -936,6 +1011,10 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
         spinRefreshIcon();
         panels.refreshVolume();
         if (!resumed) return;
+        if (glass != null && curHostForm == HostFormLogic.FORM_WATCH) {
+            glass.refreshPhoneBattery();
+            PeerBatterySync.open(this, null);
+        }
         if (curMeshMode == LocalMeshManager.MODE_CLIENT) {
             if (!AppPrefs.hasDisclaimer(this)) {
                 showDisclaimerDialog(true);
@@ -1144,6 +1223,8 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
                     @Override
                     public void onClick(DialogInterface d, int w) {
                         AppPrefs.acceptDisclaimer(MainActivity.this);
+                        PhoneWidgetStore.changed(MainActivity.this);
+                        PeerBatterySync.resume(MainActivity.this);
                         TileStore.push(MainActivity.this);
                         disclaimerDialogUp = false;
                         renderPanels();
@@ -1176,6 +1257,13 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
                 .show();
     }
 
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (glass != null) glass.trimMemory(level);
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+            GlassSurface.trimCache();
+    }
+
     @Override protected void onDestroy() {
         if (disclaimerDialog != null) disclaimerDialog.dismiss();
         if (noticeDialog != null) noticeDialog.dismiss();
@@ -1206,6 +1294,8 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
             if (hasPerm()) {
                 permPrompted = false;
                 scanPrompted = !hasScanPerm();
+                PhoneWidgetStore.changed(this);
+                if (resumed) PeerBatterySync.resume(this);
                 if (resumed) tryConnect();
             } else {
                 onRefreshPermissionDenied();
@@ -1215,15 +1305,42 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
 
     // ---------------- 视图渲染 ----------------
 
+    // Only presentation is coalesced. Every report still reaches transactions and safety immediately.
+    private boolean panelQueued, spatialSynced, lastHwSpatial;
+    private final Runnable panelFrame = () -> {
+        panelQueued = false;
+        if (resumed) renderPanels();
+    };
+
+    private void requestPanelFrame() {
+        if (!resumed || panelQueued) return;
+        panelQueued = true;
+        getWindow().getDecorView().postOnAnimation(panelFrame);
+    }
+
+    private void cancelPanelFrame() {
+        if (!panelQueued) return;
+        panelQueued = false;
+        getWindow().getDecorView().removeCallbacks(panelFrame);
+    }
+
     private void syncHostSpatial(DeviceState ds) {
         boolean hwSpatialOn = ds != null && ds.hardwareSpatialOn();
+        // Playback and user settings have their own listeners. Battery and ANC reports do not
+        // require querying audio sessions, restarting idle timers, or resyncing the equalizer.
+        if (spatialSynced && hwSpatialOn == lastHwSpatial) return;
         WearEarsSpatialEffect.get(this).sync(this, hwSpatialOn);
+        lastHwSpatial = hwSpatialOn;
+        spatialSynced = true;
     }
 
     private void renderPanels() {
+        cancelPanelFrame();
         DeviceState ds = activeState();
         syncHostSpatial(ds);
         if (panels != null) panels.render(ds, pendingMode);
+        if (glass != null) glass.listeningMode(ds != null && ds.connected
+                ? pendingMode >= 0 ? pendingMode : ds.mode : -1);
         if (hudMode && hudRoot != null) {
             SwissHudHelper.applyFocusTree(this, hudRoot);
         }
@@ -1266,14 +1383,16 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
     @Override
     public void onBattery(int left, int right, int box, int chargeFlags) {
         if (client == null) return;
-        renderPanels();
-        int[] levels = {left, right, box};
-        int[] labels = {(client.caps() & Controls.CAP_BATTERY_SINGLE) != 0 ? R.string.label_total : R.string.label_left,
-                R.string.label_right, R.string.label_case};
-        int low = DeviceState.lowComponent(levels, chargeFlags);
+        requestPanelFrame();
+        batteryLevels[0] = left;
+        batteryLevels[1] = right;
+        batteryLevels[2] = box;
+        int low = DeviceState.lowComponent(batteryLevels, chargeFlags);
         if (low >= 0) {
             setChip(getString(R.string.chip_low_battery));
-            stateSub = getString(R.string.sub_low_battery, getString(labels[low]), levels[low]);
+            int label = low == 2 ? R.string.label_case : low == 1 ? R.string.label_right
+                    : (client.caps() & Controls.CAP_BATTERY_SINGLE) != 0 ? R.string.label_total : R.string.label_left;
+            stateSub = getString(R.string.sub_low_battery, getString(label), batteryLevels[low]);
         } else {
             boolean experimental = client.verifLevel() == Controls.VERIF_UNTESTED;
             if (curMeshMode == LocalMeshManager.MODE_HOST && meshHostPort > 0) {
@@ -1288,7 +1407,7 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
 
     @Override
     public void onNoiseMode(int mode) {
-        if (client != null) renderPanels();
+        if (client != null) requestPanelFrame();
     }
 
     @Override public void selectNoise(int mode) { setMode(mode); }
@@ -1334,12 +1453,17 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
         if (curMeshMode == LocalMeshManager.MODE_CLIENT) return false;
         return client != null && client.isFindBudsRinging();
     }
-    @Override public void onSpatial(Boolean state) { renderPanels(); }
-    @Override public void onDeepX(Integer mode) { renderPanels(); }
-    @Override public void onEqualizer(Integer mode) { renderPanels(); }
-    @Override public void onFeatureSpec(FeatureDescriptor spec) { if (client != null) renderPanels(); }
-    @Override public void onFeatureValue(FeatureId id, int value) { if (client != null) renderPanels(); }
-    @Override public void onFeatureText(FeatureId id, String text) { if (client != null) renderPanels(); }
+    @Override public void onSpatial(Boolean state) { requestPanelFrame(); }
+    @Override public void onDeepX(Integer mode) { requestPanelFrame(); }
+    @Override public void onEqualizer(Integer mode) { requestPanelFrame(); }
+    @Override public void onFeatureSpec(FeatureDescriptor spec) { if (client != null) requestPanelFrame(); }
+    @Override public void onFeatureValue(FeatureId id, int value) {
+        if (client == null) return;
+        if (glass != null) glass.refreshPhoneBattery();
+        if (id == FeatureId.SPATIAL_AUDIO || id == FeatureId.WEAR_STATUS || id == FeatureId.FIND_MY_BUDS) renderPanels();
+        else requestPanelFrame();
+    }
+    @Override public void onFeatureText(FeatureId id, String text) { if (client != null) requestPanelFrame(); }
 
     @Override public void onFeatureChanged(FeatureId id, int value, boolean active, boolean success) {
         if (!resumed) return;
@@ -1431,12 +1555,12 @@ public class MainActivity extends Activity implements TwsClient.Listener, Contro
         return scrollView;
     }
 
-    private int colAccent() { return lightUi ? SUP_ACCENT : COL_ACCENT; }
-    private int colDim() { return lightUi ? SUP_DIM : COL_DIM; }
-    private int colOk() { return lightUi ? SUP_OK : COL_OK; }
-    private int colWarn() { return lightUi ? SUP_WARN : COL_WARN; }
-    private int colDanger() { return lightUi ? SUP_DANGER : COL_DANGER; }
-    private int colIdle() { return lightUi ? SUP_IDLE : COL_IDLE; }
+    private int colAccent() { return glass != null ? NeoStyle.accentColor(curUiStyle) : lightUi ? SUP_ACCENT : COL_ACCENT; }
+    private int colDim() { return glass != null ? NeoStyle.textDim(curUiStyle) : lightUi ? SUP_DIM : COL_DIM; }
+    private int colOk() { return glass != null ? NeoStyle.pulseColor(curUiStyle) : lightUi ? SUP_OK : COL_OK; }
+    private int colWarn() { return glass != null ? NeoStyle.warnTextColor(curUiStyle) : lightUi ? SUP_WARN : COL_WARN; }
+    private int colDanger() { return glass != null ? (lightUi ? 0xFFBA3022 : 0xFFFF987C) : lightUi ? SUP_DANGER : COL_DANGER; }
+    private int colIdle() { return glass != null ? NeoStyle.textFaint(curUiStyle) : lightUi ? SUP_IDLE : COL_IDLE; }
 
     private float dp(float v) {
         return v * getResources().getDisplayMetrics().density;

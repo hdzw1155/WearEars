@@ -351,10 +351,13 @@ public class NiceHckClient extends WireDriver {
         return isOrigin(deviceName()) ? VERIF_REAL : VERIF_UNTESTED;
     }
 
+    private static final java.util.regex.Pattern MODEL_NAME = java.util.regex.Pattern.compile(
+            "(?:nicehck|yuandao|原道)?(?:origin|原点)(?:原道原点)?");
+
     private static boolean isOrigin(String name) {
         if (name == null) return false;
-        String n = name.toLowerCase(java.util.Locale.ROOT).replaceAll("[\\s_-]", "");
-        return n.matches("(?:nicehck|yuandao|原道)?(?:origin|原点)(?:原道原点)?");
+        String n = ModelName.compact(name);
+        return MODEL_NAME.matcher(n).matches();
     }
 
     @Override public String brandName() {

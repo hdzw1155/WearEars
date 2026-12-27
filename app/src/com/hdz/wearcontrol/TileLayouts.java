@@ -105,8 +105,8 @@ final class TileLayouts {
      */
     static LayoutElementBuilders.Layout build(Context ctx, TileSnapshot s, int tileStyle, TileActions actions, float sideDp) {
         boolean supreme = AppPrefs.family(tileStyle) == AppPrefs.STYLE_SUPREME;
-        if (supreme) {
-            return buildSupreme(ctx, s, actions, sideDp);
+        if (supreme || StyleChoice.glass(tileStyle)) {
+            return buildSquare(ctx, s, actions, sideDp, tileStyle);
         }
         LayoutElementBuilders.Column.Builder col = new LayoutElementBuilders.Column.Builder()
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
@@ -136,20 +136,30 @@ final class TileLayouts {
     }
 
     /** Keep bitmap and native touch rows in one square even when the host viewport is rectangular. */
-    private static LayoutElementBuilders.Layout buildSupreme(Context ctx, TileSnapshot s, TileActions actions, float sideDp) {
+    private static LayoutElementBuilders.Layout buildSquare(Context ctx, TileSnapshot s, TileActions actions, float sideDp, int style) {
         float scale = sideDp / SuprematistTilePainter.SIZE;
+        boolean glass = StyleChoice.glass(style);
+        int statusTop = glass ? GlassTilePainter.STATUS_TOP : SuprematistTilePainter.STATUS_TOP;
+        int batteryTop = glass ? GlassTilePainter.BATTERY_TOP : SuprematistTilePainter.BATTERY_TOP;
+        int batteryBottom = glass ? GlassTilePainter.BATTERY_BOTTOM : SuprematistTilePainter.BATTERY_BOTTOM;
+        int modeWidth = glass ? GlassTilePainter.MODE_WIDTH : SuprematistTilePainter.MODE_WIDTH;
+        int modeTop = glass ? GlassTilePainter.MODE_TOP : SuprematistTilePainter.MODE_TOP;
+        int modeBottom = glass ? GlassTilePainter.MODE_BOTTOM : SuprematistTilePainter.MODE_BOTTOM;
+        int openTop = glass ? GlassTilePainter.OPEN_TOP : SuprematistTilePainter.OPEN_TOP;
+        int openBottom = glass ? GlassTilePainter.OPEN_BOTTOM : SuprematistTilePainter.OPEN_BOTTOM;
         String status = TileState.connectionText(ctx, s);
         String detail = s.connection == LinkState.CONNECTED && !s.name.isEmpty() ? status + " · " + s.name : status;
+        if (glass && s.pendingMode >= 0) detail = ctx.getString(R.string.glass_tile_wait);
         LayoutElementBuilders.Box statusRow = new LayoutElementBuilders.Box.Builder()
-                .setWidth(DimensionBuilders.dp(338 * scale))
-                .setHeight(DimensionBuilders.dp((SuprematistTilePainter.BATTERY_TOP - SuprematistTilePainter.STATUS_TOP) * scale))
+                .setWidth(DimensionBuilders.dp((glass ? 284 : 338) * scale))
+                .setHeight(DimensionBuilders.dp((batteryTop - statusTop) * scale))
                 .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
                 .addContent(new LayoutElementBuilders.Text.Builder().setText(detail).setMaxLines(1)
                         .setOverflow(LayoutElementBuilders.TEXT_OVERFLOW_ELLIPSIZE_END)
                         .setFontStyle(new LayoutElementBuilders.FontStyle.Builder()
                                 .setSize(DimensionBuilders.sp(Math.min(12f, 23 * scale)))
-                                .setColor(ColorBuilders.argb(SuprematistTilePainter.MUTED)).build())
+                                .setColor(ColorBuilders.argb(glass ? NeoStyle.textDim(style) : SuprematistTilePainter.MUTED)).build())
                         .setModifiers(new ModifiersBuilders.Modifiers.Builder().setSemantics(
                                 new ModifiersBuilders.Semantics.Builder().setContentDescription(
                                         detail + ", " + TileState.lastSeenText(ctx, s.lastOk)).build()).build())
@@ -158,10 +168,15 @@ final class TileLayouts {
         for (int i = 0; i < SuprematistTilePainter.MODES.length; i++) {
             int mode = SuprematistTilePainter.MODES[i];
             boolean enabled = SuprematistTilePainter.modeEnabled(s, i);
-            int label = enabled && s.mode == mode ? SuprematistTilePainter.SELECTED_LABELS[i] : SuprematistTilePainter.MODE_LABELS[i];
-            modes.addContent(supremeTarget(scale, SuprematistTilePainter.MODE_WIDTH,
-                    SuprematistTilePainter.MODE_BOTTOM - SuprematistTilePainter.MODE_TOP,
-                    enabled ? actions.mode(mode) : null, ctx.getString(label)));
+            int selected = glass ? s.confirmedMode : s.mode;
+            int label = enabled && selected == mode ? SuprematistTilePainter.SELECTED_LABELS[i] : SuprematistTilePainter.MODE_LABELS[i];
+            String description = ctx.getString(label);
+            if (glass && enabled && s.pendingMode == mode) {
+                description = ctx.getString(SuprematistTilePainter.MODE_LABELS[i]) + ", " + ctx.getString(R.string.glass_tile_wait);
+            }
+            modes.addContent(squareTarget(scale, modeWidth,
+                    modeBottom - modeTop,
+                    enabled ? actions.mode(mode) : null, description));
         }
         ModifiersBuilders.Clickable open = new ModifiersBuilders.Clickable.Builder().setId(ID_OPEN)
                 .setOnClick(new ActionBuilders.LaunchAction.Builder().setAndroidActivity(
@@ -169,14 +184,16 @@ final class TileLayouts {
                                 .setPackageName(PACKAGE_NAME).build()).build()).build();
         LayoutElementBuilders.Column targets = new LayoutElementBuilders.Column.Builder()
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
-                .addContent(gapV(SuprematistTilePainter.STATUS_TOP * scale)).addContent(statusRow)
-                .addContent(supremeTarget(scale, SuprematistTilePainter.SIZE - 2 * SuprematistTilePainter.BATTERY_LEFT,
-                        SuprematistTilePainter.BATTERY_BOTTOM - SuprematistTilePainter.BATTERY_TOP,
+                .addContent(gapV(statusTop * scale)).addContent(statusRow)
+                .addContent(squareTarget(scale, SuprematistTilePainter.SIZE - 2 * SuprematistTilePainter.BATTERY_LEFT,
+                        batteryBottom - batteryTop,
                         actions.mode(-1), dialDescription(ctx, s) + label(ctx, R.string.tile_refresh_hint)))
-                .addContent(gapV((SuprematistTilePainter.MODE_TOP - SuprematistTilePainter.BATTERY_BOTTOM) * scale))
-                .addContent(modes.build())
-                .addContent(gapV((SuprematistTilePainter.OPEN_TOP - SuprematistTilePainter.MODE_BOTTOM) * scale))
-                .addContent(supremeTarget(scale, 190, SuprematistTilePainter.OPEN_BOTTOM - SuprematistTilePainter.OPEN_TOP,
+                .addContent(gapV((modeTop - batteryBottom) * scale))
+                .addContent(glass && !s.hasCapability(TwsClient.CAP_NOISE)
+                        ? squareTarget(scale, 3*modeWidth, modeBottom-modeTop, actions.mode(-1), ctx.getString(R.string.btn_refresh))
+                        : modes.build())
+                .addContent(gapV((openTop - modeBottom) * scale))
+                .addContent(squareTarget(scale, 190, openBottom - openTop,
                         open, ctx.getString(R.string.tile_open))).build();
         LayoutElementBuilders.Box square = new LayoutElementBuilders.Box.Builder()
                 .setWidth(DimensionBuilders.dp(sideDp)).setHeight(DimensionBuilders.dp(sideDp))
@@ -192,11 +209,11 @@ final class TileLayouts {
                 .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
                 .setModifiers(new ModifiersBuilders.Modifiers.Builder().setBackground(
                         new ModifiersBuilders.Background.Builder()
-                                .setColor(ColorBuilders.argb(SuprematistTilePainter.COLOR_POSTER_BG)).build()).build())
+                                .setColor(ColorBuilders.argb(glass ? NeoStyle.pageBg(style) : SuprematistTilePainter.COLOR_POSTER_BG)).build()).build())
                 .addContent(square).build()).build();
     }
 
-    private static LayoutElementBuilders.Box supremeTarget(float scale, int width, int height,
+    private static LayoutElementBuilders.Box squareTarget(float scale, int width, int height,
                                                            ModifiersBuilders.Clickable click, String description) {
         ModifiersBuilders.Modifiers.Builder modifiers = new ModifiersBuilders.Modifiers.Builder()
                 .setSemantics(new ModifiersBuilders.Semantics.Builder().setContentDescription(description).build());

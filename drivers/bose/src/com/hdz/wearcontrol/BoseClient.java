@@ -31,10 +31,12 @@ final class BoseClient extends WireDriver {
         Model(int id, int channel, int noise, String... names) {
             this.id = id; this.channel = channel; this.noise = noise; this.names = names;
         }
+        private static final java.util.regex.Pattern PREFIX = java.util.regex.Pattern.compile("^bose\\s+");
+        private static final java.util.regex.Pattern SEPARATORS = java.util.regex.Pattern.compile("[-_\\s]+");
         static Model match(String label) {
             if (label == null) return null;
-            String n = label.toLowerCase(Locale.ROOT).trim().replaceFirst("^bose\\s+", "")
-                    .replace("(", "").replace(")", "").replaceAll("[-_\\s]+", " ");
+            String lower = PREFIX.matcher(label.toLowerCase(Locale.ROOT).trim()).replaceFirst("");
+            String n = SEPARATORS.matcher(lower.replace("(", "").replace(")", "")).replaceAll(" ");
             for (Model m : values()) for (String name : m.names) if (name.equals(n)) return m;
             return null;
         }

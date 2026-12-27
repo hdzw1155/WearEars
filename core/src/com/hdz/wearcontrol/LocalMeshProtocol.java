@@ -50,7 +50,8 @@ public final class LocalMeshProtocol {
         CMD_REFRESH,
         CMD_FEATURE,
         PING,
-        PONG
+        PONG,
+        PEER_BATT
     }
 
     public static final class StateSnapshot {
@@ -155,6 +156,7 @@ public final class LocalMeshProtocol {
 
     public static final class Frame {
         public final FrameType type;
+        public final PeerBatteryPacket peerBattery;
         public final String pin;
         public final String name;
         public final StateSnapshot state;
@@ -164,6 +166,12 @@ public final class LocalMeshProtocol {
 
         private Frame(FrameType type, String pin, String name, StateSnapshot state,
                       int noiseMode, FeatureId featureId, int featureValue) {
+            this(type, pin, name, state, noiseMode, featureId, featureValue, null);
+        }
+
+        private Frame(FrameType type, String pin, String name, StateSnapshot state,
+                      int noiseMode, FeatureId featureId, int featureValue, PeerBatteryPacket peerBattery) {
+            this.peerBattery = peerBattery;
             this.type = type;
             this.pin = pin;
             this.name = name;
@@ -451,6 +459,16 @@ public final class LocalMeshProtocol {
         return "CMD|FEATURE|" + id.name() + "|" + val;
     }
 
+    // V1 clients require exactly 14 STATE fields. They skip unrecognized frame types.
+    public static String encodePeerBattery(PeerBatteryPacket packet) {
+        StringBuilder line = new StringBuilder("PEER_BATT|");
+        for (byte value : packet.encode()) {
+            line.append(Character.forDigit((value & 255) >>> 4, 16));
+            line.append(Character.forDigit(value & 15, 16));
+        }
+        return line.toString();
+    }
+
     public static String encodePing() {
         return "PING";
     }
@@ -498,6 +516,18 @@ public final class LocalMeshProtocol {
         if ("AUTH_OK".equals(head)) {
             if (parts.length != 2) return null;
             return Frame.authOk(cleanSanitize(parts[1]));
+        }
+        if ("PEER_BATT".equals(head)) {
+            if (parts.length != 2 || parts[1].length() != 12) return null;
+            byte[] bytes = new byte[6];
+            for (int i = 0; i < 12; i++) {
+                char c = parts[1].charAt(i);
+                int digit = Character.digit(c, 16);
+                if (c > 127 || digit < 0) return null;
+                bytes[i / 2] = (byte) ((bytes[i / 2] << 4) | digit);
+            }
+            PeerBatteryPacket packet = PeerBatteryPacket.decode(bytes);
+            return packet == null ? null : new Frame(FrameType.PEER_BATT, null, null, null, -1, null, 0, packet);
         }
         if ("STATE".equals(head)) {
             if (parts.length != 14) return null;

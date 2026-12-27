@@ -7,9 +7,12 @@ import android.view.ViewGroup;
 /** The three Neo styles share a battery canvas. The Suprematist dial owns its battery sectors. */
 final class BatteryPanel implements MainPanel {
     private final NeoBatteryView neo;
+    private final GlassLevelsView glass;
     private final SuprematistDialView dial;
 
     BatteryPanel(Activity activity, Actions actions) {
+        glass = activity.findViewById(R.id.glass_levels);
+        if (glass != null) glass.setOnClickListener(v -> activity.findViewById(R.id.refresh).performClick());
         neo = activity.findViewById(R.id.neo_battery);
         dial = activity.findViewById(R.id.sup_dial);
         if (dial != null) dial.enablePanel(Controls.CAP_BATTERY);
@@ -33,6 +36,10 @@ final class BatteryPanel implements MainPanel {
         boolean single = (state.potentialCaps & Controls.CAP_BATTERY_SINGLE) != 0;
         int l = state.connected ? state.left : -1, r = state.connected ? state.right : -1;
         int box = state.connected ? state.box : -1, flags = state.connected && state.charge >= 0 ? state.charge : 0;
+        if (glass != null) {
+            glass.setVisibility(state.connected ? View.VISIBLE : View.GONE);
+            glass.levels((state.caps & Controls.CAP_BATTERY_SINGLE) != 0, l, r, box, flags);
+        }
         if (neo != null) neo.setBattery(l, r, box, flags, single);
         if (dial != null) dial.setBattery(l, r, box, (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, single);
     }

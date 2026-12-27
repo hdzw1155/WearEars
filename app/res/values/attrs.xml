@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- New-series theme tokens, consumed by activity_main_neo.xml -->
+    <attr name="neoHeader" format="reference" />
     <attr name="neoBg" format="color" />
     <attr name="neoText" format="color" />
     <attr name="neoTextDim" format="color" />

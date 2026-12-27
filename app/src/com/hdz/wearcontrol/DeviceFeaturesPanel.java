@@ -37,6 +37,7 @@ final class DeviceFeaturesPanel implements MainPanel {
     private final View extrasCard, extrasTogglesCard;
     private final View wearStatusRow;
     private final TextView wearStatusText;
+    private int wearLabel;
     private final List<ToggleBinding> toggles = new ArrayList<>();
     private final View btnFindBuds, badgeFindBuds;
     private final View scopeLimitCard;
@@ -171,18 +172,24 @@ final class DeviceFeaturesPanel implements MainPanel {
         FeatureDescriptor wearSpec = cur.connected ? cur.featureSpec(FeatureId.WEAR_STATUS) : null;
         Integer wearVal = cur.featureValue(FeatureId.WEAR_STATUS);
         boolean visible = cur.connected && (wearSpec != null || wearVal != null
-                || cur.wearStatus != DeviceState.WEAR_UNKNOWN);
+                || cur.displayWearStatus() != DeviceState.WEAR_UNKNOWN);
         if (wearStatusRow != null) wearStatusRow.setVisibility(visible ? View.VISIBLE : View.GONE);
         if (visible && wearStatusText != null) {
             int textRes;
-            switch (cur.wearStatus) {
+            switch (cur.displayWearStatus()) {
                 case DeviceState.WEAR_BOTH: textRes = R.string.wear_status_both; break;
                 case DeviceState.WEAR_LEFT: textRes = R.string.wear_status_left; break;
                 case DeviceState.WEAR_RIGHT: textRes = R.string.wear_status_right; break;
                 case DeviceState.WEAR_NONE: textRes = R.string.wear_status_none; break;
                 default: textRes = R.string.wear_status_unknown; break;
             }
-            wearStatusText.setText(textRes);
+            boolean saved = cur.parked && textRes != R.string.wear_status_unknown;
+            int label = saved ? -textRes : textRes;
+            if (wearLabel != label) {
+                wearLabel = label;
+                if (saved) wearStatusText.setText(activity.getString(R.string.tile_cached_at, activity.getString(textRes)));
+                else wearStatusText.setText(textRes);
+            }
         }
         return visible;
     }

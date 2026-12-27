@@ -2,7 +2,7 @@ package com.hdz.wearcontrol.desktop;
 
 import com.hdz.wearcontrol.Controls;
 import com.hdz.wearcontrol.DesktopCoreBridge;
-import com.hdz.wearcontrol.DesktopCoreBridge.BrandModuleEntry;
+import com.hdz.wearcontrol.DriverProfile;
 import com.hdz.wearcontrol.DesktopCoreBridge.Link;
 import com.hdz.wearcontrol.DesktopCoreBridge.LinkEvents;
 import com.hdz.wearcontrol.DesktopCoreBridge.Sockets;
@@ -10,6 +10,7 @@ import com.hdz.wearcontrol.DesktopCoreBridge.StateHolder;
 import com.hdz.wearcontrol.DesktopCoreBridge.StateSnapshotView;
 import com.hdz.wearcontrol.FeatureDescriptor;
 import com.hdz.wearcontrol.FeatureId;
+import com.hdz.wearcontrol.FindBudsGuard;
 import com.hdz.wearcontrol.LocalMeshProtocol;
 import com.hdz.wearcontrol.WireDriver;
 
@@ -64,6 +65,17 @@ public final class DesktopSession {
     // Actor-thread owned state
     private WireDriver activeDriver;
     private Link activeLink;
+    private boolean closingRing;
+    private final DesktopFindBuds ring = new DesktopFindBuds(new DesktopFindBuds.Port() {
+        public void later(Runnable task, long delay) { scheduleInternal(activeGen, task, delay); }
+        public void cancel(Runnable task) { cancelScheduledInternal(task); }
+        public boolean write(int target, Runnable flushed) {
+            if (activeDriver == null || !activeDriver.isConnected()) return false;
+            activeDriver.writeFeature(FeatureId.FIND_MY_BUDS, target, flushed);
+            return true;
+        }
+        public void unconfirmed() { emitError("未收到停响确认，请勿佩戴耳机。"); }
+    });
     private Runnable reopenForSnapshot;
     private ScheduledFuture<?> pollTask;
     private int activeGen;
@@ -127,7 +139,11 @@ public final class DesktopSession {
     /** Connect entry point allowing injectable Sockets for unit tests. */
     public void connectWithSockets(String mac, String deviceName, String forcedBrandKey, Sockets sockets) {
         if (shutdown) return;
-        final BrandModuleEntry brand = registry.resolve(deviceName, forcedBrandKey);
+        if (registry.requiresRelay(deviceName, forcedBrandKey)) {
+            emitError("此型号需要 BLE GATT，请使用手机或手表协同控制");
+            return;
+        }
+        final DriverProfile brand = registry.resolve(deviceName, forcedBrandKey);
         if (brand == null) {
             emitError("未自动识别到「" + deviceName + "」对应品牌协议，请在左侧下拉框手动指定品牌后重试");
             return;
@@ -188,7 +204,9 @@ public final class DesktopSession {
     }
 
     public void setEqualizer(int presetId) {
+        int gen = generation.get();
         postActor(() -> {
+            if (!isCurrent(gen)) return;
             if (activeDriver == null || !activeDriver.isConnected()) return;
             emitTrace("Session", "setEqualizer(" + presetId + ")");
             if ((activeDriver.caps() & Controls.CAP_DEEPX) != 0) {
@@ -200,7 +218,9 @@ public final class DesktopSession {
     }
 
     public void setSpatial(boolean enabled) {
+        int gen = generation.get();
         postActor(() -> {
+            if (!isCurrent(gen)) return;
             if (activeDriver == null || !activeDriver.isConnected()) return;
             emitTrace("Session", "setSpatial(" + enabled + ")");
             activeDriver.setSpatial(enabled);
@@ -210,13 +230,17 @@ public final class DesktopSession {
     public void writeFeature(FeatureId id, int value) {
         if (id == null) return;
         if (id == FeatureId.FIND_MY_BUDS && value != 0) return;
+        int gen = generation.get();
         postActor(() -> {
+            if (!isCurrent(gen)) return;
             if (activeDriver == null || !activeDriver.isConnected()) {
                 emitError("耳机未连接，无法执行该功能");
                 return;
             }
             emitTrace("Session", "writeFeature(" + id.name() + ", " + value + ")");
-            if (id == FeatureId.NOISE_MODE) {
+            if (id == FeatureId.FIND_MY_BUDS) {
+                ring.stop();
+            } else if (id == FeatureId.NOISE_MODE) {
                 changeNoiseOnActor(value);
             } else {
                 activeDriver.writeFeature(id, value, () -> { });
@@ -227,25 +251,29 @@ public final class DesktopSession {
     /** Called only after the local confirmation dialog. Recheck on the protocol thread. */
     void ringFindBuds(int target, int confirmedConnection) {
         if (target <= 0) return;
+        long requestedAt = TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
         postActor(() -> {
-            if (!canRingFindBuds(stateHolder.view(), target, confirmedConnection, generation.get())
-                    || activeGen != confirmedConnection || activeDriver == null || !activeDriver.isConnected()) {
+            StateSnapshotView state = stateHolder.view();
+            if (!isCurrent(confirmedConnection) || !activeDriver.isConnected()
+                    || !canRingFindBuds(state, target, confirmedConnection, generation.get())
+                    || !ring.start(state.features.get(FeatureId.FIND_MY_BUDS), target, state.wearStatus, requestedAt)) {
                 emitTrace("Safety", "Find My Buds rejected: connection, wear status or target changed");
                 return;
             }
-            activeDriver.writeFeature(FeatureId.FIND_MY_BUDS, target, () -> { });
         });
     }
 
     static boolean canRingFindBuds(StateSnapshotView state, int target, int confirmedConnection, int currentConnection) {
         FeatureDescriptor spec = state.features.get(FeatureId.FIND_MY_BUDS);
-        return confirmedConnection == currentConnection && state.connected && !state.isAnyBudInEar()
-                && target > 0 && spec != null && spec.isValidValue(target);
+        return confirmedConnection == currentConnection && state.connected
+                && FindBudsGuard.canStart(spec, target, state.wearStatus);
     }
 
     public void queryFeature(FeatureId id) {
         if (id == null) return;
+        int gen = generation.get();
         postActor(() -> {
+            if (!isCurrent(gen)) return;
             if (activeDriver != null && activeDriver.isConnected()) {
                 activeDriver.queryFeature(id);
             }
@@ -271,7 +299,7 @@ public final class DesktopSession {
 
     // ---- Actor-thread implementation ----
 
-    private void startSessionOnActor(int gen, String mac, String deviceName, BrandModuleEntry brand, Sockets sockets) {
+    private void startSessionOnActor(int gen, String mac, String deviceName, DriverProfile brand, Sockets sockets) {
         if (gen != generation.get() || shutdown) return;
         teardownSilentOnActor();
 
@@ -363,6 +391,19 @@ public final class DesktopSession {
 
     private void teardownSilentOnActor() {
         reopenForSnapshot = null;
+        if (ring.needsStop()) {
+            // The generation may have already changed. Only the old session can send this stop.
+            closingRing = true;
+            try {
+                ring.stop();
+                if (activeLink != null) activeLink.drainBeforeClose();
+            } catch (RuntimeException ignored) {
+                // A physically disconnected link can no longer deliver a command.
+            } finally {
+                closingRing = false;
+            }
+        }
+        ring.endLink();
         cancelAllScheduled();
         if (pollTask != null) {
             pollTask.cancel(false);
@@ -413,18 +454,17 @@ public final class DesktopSession {
 
     private void scheduleOnActor(int gen, Runnable work, long delay) {
         if (work == null || shutdown) return;
-        postActor(() -> {
-            if (!isCurrent(gen)) return;
-            cancelScheduledInternal(work);
-            long safeDelay = Math.max(0L, delay);
-            ScheduledFuture<?> future = actor.schedule(() -> {
-                scheduledTasks.remove(work);
-                if (isCurrent(gen)) {
-                    work.run();
-                }
-            }, safeDelay, TimeUnit.MILLISECONDS);
-            scheduledTasks.put(work, future);
-        });
+        postActor(() -> scheduleInternal(gen, work, delay));
+    }
+
+    private void scheduleInternal(int gen, Runnable work, long delay) {
+        if (!isCurrent(gen)) return;
+        cancelScheduledInternal(work);
+        ScheduledFuture<?> future = actor.schedule(() -> {
+            scheduledTasks.remove(work);
+            if (isCurrent(gen)) work.run();
+        }, Math.max(0L, delay), TimeUnit.MILLISECONDS);
+        scheduledTasks.put(work, future);
     }
 
     private void cancelScheduled(Runnable work) {
@@ -453,7 +493,7 @@ public final class DesktopSession {
 
         @Override
         public void send(byte[] bytes, Runnable flushed) {
-            if (!isCurrent(gen) || activeLink == null) return;
+            if (activeLink == null || !(isCurrent(gen) || (closingRing && gen == activeGen))) return;
             activeLink.send(bytes, flushed);
         }
 
@@ -600,7 +640,9 @@ public final class DesktopSession {
         public void onFeatureValue(FeatureId id, int value) {
             if (stale() || id == null) return;
             stateHolder.updateCapabilities(driver.caps(), driver.potentialCaps(), driver.equalizerPresets());
+            if (id == FeatureId.FIND_MY_BUDS && !ring.report(value)) return;
             stateHolder.featureValue(id, value);
+            if (id == FeatureId.WEAR_STATUS) ring.wear(value);
             emitState();
         }
 

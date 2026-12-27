@@ -445,6 +445,8 @@ public class OppoOpoClient extends WireDriver {
         writeFeature(FeatureId.EQUALIZER, preset, null);
     }
 
+    @Override public int wearQueryIntervalMs() { return 60_000; }
+
     @Override
     public void queryFeature(FeatureId id) {
         if (!protocolReady || id == null) return;

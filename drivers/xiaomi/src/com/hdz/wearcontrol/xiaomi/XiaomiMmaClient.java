@@ -340,6 +340,8 @@ public class XiaomiMmaClient extends WireDriver {
     @Override public synchronized void queryEqualizer() { queryFeature(FeatureId.EQUALIZER); }
     @Override public synchronized void setEqualizer(int preset) { writeFeature(FeatureId.EQUALIZER, preset, null); }
 
+    @Override public int wearQueryIntervalMs() { return modelCaps.wearSensor ? 60_000 : 0; }
+
     @Override
     public synchronized void queryFeature(FeatureId id) {
         if (id == null || !isConnected()) return;
@@ -765,7 +767,7 @@ public class XiaomiMmaClient extends WireDriver {
         @Override public boolean matches(String name) {
             if (name == null) return false;
             String n = name.toLowerCase(java.util.Locale.ROOT);
-            String model = n.replace("小米", "xiaomi").replaceAll("[^a-z0-9]", "");
+            String model = com.hdz.wearcontrol.ModelName.ascii(n.replace("小米", "xiaomi"));
             if (model.equals("xiaomibuds5pro")) return false;
             return n.contains("xiaomi") || n.contains("redmi") || n.contains("mibuds") || n.contains("红米") || n.contains("小米");
         }

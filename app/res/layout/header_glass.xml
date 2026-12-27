@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+    <LinearLayout
+        android:id="@+id/glass_toolbar"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <ImageView
+            android:id="@+id/refresh"
+            android:layout_width="48dp" android:layout_height="48dp" android:padding="13dp"
+            android:src="@drawable/ic_refresh" android:tint="?attr/neoText"
+            android:contentDescription="@string/btn_refresh" />
+        <TextView
+            android:id="@+id/glass_brand"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:gravity="center"
+            android:letterSpacing="-0.025" android:maxLines="1"
+            android:text="WearEars" android:textSize="17sp" android:textStyle="bold"
+            android:textColor="?attr/neoText" />
+        <ImageView
+            android:id="@+id/glass_settings"
+            android:layout_width="48dp" android:layout_height="48dp" android:padding="13dp"
+            android:src="@drawable/glass_settings"
+            android:tint="?attr/neoText" android:contentDescription="@string/cta_settings" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/neo_battery_card"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="0dp" android:orientation="vertical"
+        android:paddingHorizontal="4dp" android:paddingBottom="6dp" android:gravity="center_horizontal">
+
+        <TextView
+            android:id="@+id/glass_model"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:ellipsize="middle" android:gravity="center" android:maxLines="1"
+            android:text="@string/card_headset" android:textColor="?attr/neoText"
+            android:textSize="26sp" android:textStyle="bold" android:letterSpacing="-0.025" />
+
+        <LinearLayout
+            android:id="@+id/glass_status_line"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" android:gravity="center" android:orientation="horizontal">
+            <LinearLayout
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:gravity="center_vertical" android:orientation="horizontal">
+                <com.hdz.wearcontrol.StatusDotView
+                    android:id="@+id/status_dot"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginEnd="5dp" android:importantForAccessibility="no" />
+                <TextView
+                    android:id="@+id/status"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:gravity="center" android:text="@string/status_idle"
+                    android:textColor="?attr/neoTextDim" android:textSize="15sp"
+                    android:fontFamily="sans-serif-medium" />
+            </LinearLayout>
+            <TextView
+                android:id="@+id/status_chip"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginStart="6dp" android:paddingHorizontal="8dp"
+                android:paddingVertical="3dp" android:textSize="12sp"
+                android:textColor="?attr/neoWarn" android:visibility="gone" />
+        </LinearLayout>
+        <TextView
+            android:id="@+id/sub"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="6dp" android:gravity="center"
+            android:textColor="?attr/neoTextDim" android:textSize="14sp" android:visibility="gone" />
+
+        <com.hdz.wearcontrol.GlassLevelsView
+            android:id="@+id/glass_levels"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="14dp" android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/glass_actions"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="top|center_horizontal" android:orientation="horizontal">
+            <TextView
+                android:id="@+id/cta_reconnect" style="@style/GlassAction"
+                android:layout_marginTop="16dp"
+                android:text="@string/cta_reconnect" android:textColor="?attr/neoCtaText" android:visibility="gone" />
+            <TextView
+                android:id="@+id/glass_select" style="@style/GlassAction"
+                android:layout_marginTop="16dp" android:layout_marginStart="8dp"
+                android:text="@string/glass_select" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/glass_tools"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="14dp" android:orientation="vertical">
+        <TextView
+            android:id="@+id/glass_eq" style="@style/GlassAction"
+            android:layout_width="match_parent" android:layout_weight="0"
+            android:gravity="start|center_vertical" android:drawablePadding="12dp"
+            android:drawableStart="@drawable/glass_eq" android:drawableEnd="@drawable/glass_next"
+            android:text="@string/glass_eq" />
+        <View android:layout_width="match_parent" android:layout_height="1px"
+            android:layout_marginStart="52dp" android:background="?attr/neoTextFaint" android:alpha=".32"/>
+        <TextView
+            android:id="@+id/glass_lab" style="@style/GlassAction"
+            android:layout_width="match_parent" android:layout_weight="0"
+            android:gravity="start|center_vertical" android:drawablePadding="12dp"
+            android:drawableStart="@drawable/glass_lab" android:drawableEnd="@drawable/glass_next"
+            android:text="@string/glass_lab" />
+    </LinearLayout>
+</merge>

@@ -45,6 +45,12 @@ public class Handler {
         if (delegate != null) { delegate.removeCallbacks(action); return; }
         jobs.removeIf(j -> j.work == action);
     }
+    public int pendingCount() { return delegate == null ? jobs.size() : delegate.pendingCount(); }
+    public int pendingIn(long delay) {
+        if (delegate != null) return delegate.pendingIn(delay);
+        return (int) jobs.stream().filter(j -> j.due == now + delay).count();
+    }
+    public long now() { return delegate == null ? now : delegate.now(); }
     public void advance(long millis) {
         if (delegate != null) { delegate.advance(millis); return; }
         long end = now + millis;

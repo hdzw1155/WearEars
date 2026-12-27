@@ -32,6 +32,7 @@ final class DesktopNoiseSegmentedBar extends JPanel {
 
     private final DesktopTheme theme;
     private final DesktopStrings strings;
+    private final boolean solid, still;
     private final IntConsumer onSelect;
     private final Timer spring = new Timer(16, e -> advance());
     private int[] displayedModes;
@@ -47,6 +48,8 @@ final class DesktopNoiseSegmentedBar extends JPanel {
     DesktopNoiseSegmentedBar(DesktopUi ui, IntConsumer onSelect) {
         theme = ui.theme;
         strings = ui.strings;
+        still = ui.still;
+        solid = ui.solid;
         this.onSelect = onSelect;
         setOpaque(false);
         setFocusable(true);
@@ -158,7 +161,7 @@ final class DesktopNoiseSegmentedBar extends JPanel {
     }
 
     private void settle() {
-        if (selected < 0 || center < 0 || !isShowing() || theme == DesktopTheme.SUPREME) {
+        if (still || selected < 0 || center < 0 || !isShowing() || theme == DesktopTheme.SUPREME) {
             resetMotion();
         } else if (!spring.isRunning() && center != selected) {
             lastFrame = System.nanoTime();
@@ -205,10 +208,14 @@ final class DesktopNoiseSegmentedBar extends JPanel {
             boolean supreme = theme == DesktopTheme.SUPREME;
             if (!supreme) {
                 Shape track = DesktopUi.rounded(.5f, .5f, width - 1, height - 1, 22);
-                g.setColor(theme.track);
-                g.fill(track);
-                g.setColor(theme.border);
-                g.draw(track);
+                if (theme.glass()) {
+                    DesktopGlass.button(g, theme, solid, track, theme.track, false, false, false);
+                } else {
+                    g.setColor(theme.track);
+                    g.fill(track);
+                    g.setColor(theme.border);
+                    g.draw(track);
+                }
                 if (center >= 0 && (selected >= 0 || dragging)) {
                     g.setColor(theme.pill);
                     g.fill(DesktopUi.rounded((float) clamp(center) * segment + 3, 3, segment - 6, height - 6, 20));

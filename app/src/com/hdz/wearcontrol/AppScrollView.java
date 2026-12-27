@@ -3,8 +3,6 @@ package com.hdz.wearcontrol;
 import android.content.Context;
 import android.media.AudioAttributes;
 import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -66,7 +64,9 @@ public class AppScrollView extends ScrollView {
     /** 输入停手多久后开始惯性滑行 */
     private static final long INPUT_HOLD_MS = 55L;
 
-    private final Handler ui = new Handler(Looper.getMainLooper());
+    private long lastFrameAt;
+    private float chasedY;
+    private boolean screenOn = true;
     private final float unitPx;
     private final ScrollFeedback feedback;
     private final float maxOverscrollPx;
@@ -79,6 +79,15 @@ public class AppScrollView extends ScrollView {
     private long settingsCheckedAt = -1000L;
     private boolean hapticsEnabled = true;
     private Runnable edgeEffect;
+    private GlassBackdropView glassBackdrop;
+
+    void bindGlassBackdrop(GlassBackdropView backdrop) {
+        glassBackdrop = backdrop;
+    }
+
+    void unbindGlassBackdrop(GlassBackdropView backdrop) {
+        if (glassBackdrop == backdrop) glassBackdrop = null;
+    }
 
     /** 目标滚动位置(px); 帧循环把它平滑逼近当前 scrollY */
     private float targetPx;
@@ -108,50 +117,47 @@ public class AppScrollView extends ScrollView {
     private final Runnable chaseFrame = new Runnable() {
         @Override
         public void run() {
-            int y = getScrollY();
-            boolean rotaryActive = rotaryDriving && !touchTracking;
-            if (rotaryActive) {
-                long now = SystemClock.uptimeMillis();
-                int max = getMaxScroll();
-                // 停手后按速度继续滑行(惯性); 端点处直接停住, 不把多余位移攒成"蓄力"
-                if (now - lastInputAt > INPUT_HOLD_MS && Math.abs(velocityPx) > INERTIA_MIN) {
-                    float next = targetPx + velocityPx;
-                    if (next <= 0f) {
-                        next = 0f;
-                        velocityPx = 0f;
-                    } else if (next >= max) {
-                        next = max;
-                        velocityPx = 0f;
-                    } else {
-                        velocityPx *= INERTIA_DECAY;
-                    }
-                    targetPx = next;
-                } else if (Math.abs(velocityPx) <= INERTIA_MIN) {
-                    velocityPx = 0f;
-                }
-                float diff = targetPx - y;
-                if (Math.abs(diff) > 0.6f) {
-                    float step = diff * 0.42f;
-                    if (Math.abs(step) < 1f) {
-                        step = Math.signum(diff);
-                    }
-                    scrollTo(0, Math.round(y + step));
-                } else if (Math.abs(velocityPx) <= INERTIA_MIN) {
-                    scrollTo(0, Math.round(targetPx));
-                }
-            }
-            updateOverscroll();
-            boolean stillMoving = Math.abs(overscrollPx) >= 0.4f
-                    || overscrollTarget != 0f
-                    || (rotaryActive && (Math.abs(velocityPx) > INERTIA_MIN
-                    || Math.abs(targetPx - getScrollY()) > 0.6f));
-            if (!stillMoving) {
-                chasing = false;
-                rotaryDriving = false;
-                applyOverscroll();
+            if (!chasing || !canDrive()) {
+                stopMotion();
                 return;
             }
-            ui.postDelayed(this, 16);
+            long now = SystemClock.uptimeMillis();
+            float steps = GlassMotion.steps(now - lastFrameAt);
+            lastFrameAt = now;
+            boolean rotaryActive = rotaryDriving && !touchTracking;
+            if (rotaryActive) {
+                int max = getMaxScroll();
+                if (targetPx > max) {
+                    targetPx = max;
+                    velocityPx = 0f;
+                }
+                // Integrate only the part after the input hold. The velocity is expressed
+                // in pixels per 60 Hz step, not pixels per display vsync.
+                long freeMs = now - lastInputAt - INPUT_HOLD_MS;
+                if (freeMs > 0 && Math.abs(velocityPx) > INERTIA_MIN) {
+                    float freeSteps = Math.min(steps,freeMs*.06f);
+                    float decay = GlassMotion.decay(INERTIA_DECAY,freeSteps);
+                    // Stop at the same velocity threshold at every refresh rate.
+                    decay = Math.max(decay,INERTIA_MIN / Math.abs(velocityPx));
+                    float next = targetPx + GlassMotion.travel(velocityPx,INERTIA_DECAY,decay);
+                    targetPx = Math.max(0f, Math.min(next,max));
+                    velocityPx = next <= 0 || next >= max ? 0f : velocityPx*decay;
+                }
+                if (Math.abs(velocityPx) <= INERTIA_MIN + .0001f) velocityPx = 0f;
+                // Preserve subpixel movement across frames. Only ScrollView takes integers.
+                chasedY += (targetPx - chasedY) * GlassMotion.approach(.42f,steps);
+                if (Math.abs(targetPx-chasedY) <= .6f) chasedY = targetPx;
+                int nextY = Math.round(chasedY);
+                if (nextY != getScrollY()) scrollTo(0,nextY);
+            }
+            updateOverscroll(now,steps);
+            boolean stillMoving = overscrollPx != 0f || overscrollTarget != 0f
+                    || rotaryActive && (velocityPx != 0f || chasedY != targetPx);
+            if (!stillMoving) {
+                chasing = rotaryDriving = false;
+                return;
+            }
+            postOnAnimation(this);
         }
     };
 
@@ -166,7 +172,6 @@ public class AppScrollView extends ScrollView {
         feedback = new ScrollFeedback(TICK_DIST_DP * density);
         maxOverscrollPx = MAX_OVERSCROLL_DP * density;
         phoneMode = DeviceForm.isPhone(context);
-        applyScrollForm();
         if (!phoneMode) {
             ensureVibrator();
         }
@@ -185,7 +190,7 @@ public class AppScrollView extends ScrollView {
             return;
         }
         phoneMode = phone;
-        applyScrollForm();
+        if (isAttachedToWindow()) applyScrollForm();
         if (phone) {
             overscrollPx = 0f;
             overscrollTarget = 0f;
@@ -221,9 +226,9 @@ public class AppScrollView extends ScrollView {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (phoneMode) {
-            applyPhoneScrollbarSafely();
-        }
+        // Android 11 may not have a scroll cache until inflation and attachment finish.
+        applyScrollForm();
+        screenOn = GlassBackdropView.isScreenOn(this);
     }
 
     private void ensureVibrator() {
@@ -341,7 +346,7 @@ public class AppScrollView extends ScrollView {
 
     /** @param units 为正=内容向上滚(看下面), 负=内容向下滚 */
     private void onRotary(float units) {
-        if (!active || Math.abs(units) < 0.001f) {
+        if (!canDrive() || Math.abs(units) < 0.001f) {
             return;
         }
         int max = getMaxScroll();
@@ -349,7 +354,10 @@ public class AppScrollView extends ScrollView {
             return; // 内容不够一屏, 不响应, 免得看着像 bug
         }
 
-        if (!rotaryDriving) feedback.beginGesture();
+        if (!rotaryDriving) {
+            feedback.beginGesture();
+            chasedY = getScrollY();
+        }
 
         // 单次事件最多认 4 格, 高速转动时事件会合并成大 delta
         float capped = Math.max(-4f, Math.min(4f, units));
@@ -394,10 +402,7 @@ public class AppScrollView extends ScrollView {
             // 给惯性一个初速度: 停手后会继续滑一小段再减速停下
             velocityPx = capped * unitPx * INERTIA_GAIN;
         }
-        if (!chasing) {
-            chasing = true;
-            ui.post(chaseFrame);
-        }
+        startOverscrollLoop();
 
         if (hitEdge) {
             if (!phoneMode) {
@@ -413,6 +418,8 @@ public class AppScrollView extends ScrollView {
 
     @Override protected void onScrollChanged(int x, int y, int oldX, int oldY) {
         super.onScrollChanged(x, y, oldX, oldY);
+        // Do not replace the watch indicator's OnScrollChangeListener.
+        if (glassBackdrop != null && (x != oldX || y != oldY)) glassBackdrop.onHostScroll();
         if (phoneMode || feedback == null || !active || !hasWindowFocus()) return;
         if (rotaryDriving && !touchTracking) {
             playFeedback(feedback.scrolled(y, oldY, getMaxScroll(), SystemClock.uptimeMillis()));
@@ -422,12 +429,13 @@ public class AppScrollView extends ScrollView {
     /**
      * 每帧推进超限拉伸: 松手 140ms 后目标归零, 弹簧把页面拉回原位。
      */
-    private void updateOverscroll() {
+    private void updateOverscroll(long now, float steps) {
+        if (overscrollPx == 0f && overscrollTarget == 0f) return;
         // 松手(旋转停手或手指抬起) 140ms 后目标归零, 弹簧把页面拉回原位
-        if (SystemClock.uptimeMillis() - lastOverscrollAt > 140L) {
+        if (now - lastOverscrollAt > 140L) {
             overscrollTarget = 0f;
         }
-        overscrollPx += (overscrollTarget - overscrollPx) * OVERSCROLL_SPRING;
+        overscrollPx += (overscrollTarget - overscrollPx) * GlassMotion.approach(OVERSCROLL_SPRING,steps);
         if (overscrollTarget == 0f && Math.abs(overscrollPx) < 0.4f) {
             overscrollPx = 0f;
         }
@@ -445,6 +453,7 @@ public class AppScrollView extends ScrollView {
         if (overscrollPx == 0f) {
             child.setTranslationY(0f);
             child.setScaleY(1f);
+            if (glassBackdrop != null) glassBackdrop.onHostScroll();
             return;
         }
         child.setTranslationY(overscrollPx);
@@ -454,6 +463,7 @@ public class AppScrollView extends ScrollView {
         }
         child.setPivotY(getScrollY() + getHeight() / 2f);
         child.setScaleY(1f + stretch);
+        if (glassBackdrop != null) glassBackdrop.onHostScroll();
     }
 
     /**
@@ -518,10 +528,16 @@ public class AppScrollView extends ScrollView {
         return handled;
     }
 
+    private boolean canDrive() {
+        return active && screenOn && isAttachedToWindow() && hasWindowFocus()
+                && getWindowVisibility() == VISIBLE && isShown();
+    }
+
     private void startOverscrollLoop() {
-        if (!chasing) {
+        if (!chasing && canDrive()) {
             chasing = true;
-            ui.post(chaseFrame);
+            lastFrameAt = SystemClock.uptimeMillis();
+            postOnAnimation(chaseFrame);
         }
     }
 
@@ -580,7 +596,8 @@ public class AppScrollView extends ScrollView {
     }
 
     private void stopMotion() {
-        ui.removeCallbacksAndMessages(null);
+        removeCallbacks(chaseFrame);
+        lastFrameAt = 0;
         chasing = false;
         rotaryDriving = false;
         touchTracking = false;
@@ -594,6 +611,7 @@ public class AppScrollView extends ScrollView {
         if (child != null) {
             child.setTranslationY(0f);
             child.setScaleY(1f);
+            if (glassBackdrop != null) glassBackdrop.onHostScroll();
         }
         if (vibrator != null) {
             try {
@@ -601,6 +619,17 @@ public class AppScrollView extends ScrollView {
             } catch (RuntimeException ignored) {
             }
         }
+    }
+
+    @Override public void onVisibilityAggregated(boolean visible) {
+        super.onVisibilityAggregated(visible);
+        if (!visible && (chasing || touchTracking)) stopMotion();
+    }
+
+    @Override public void onScreenStateChanged(int state) {
+        super.onScreenStateChanged(state);
+        screenOn = state == SCREEN_STATE_ON;
+        if (!screenOn) stopMotion();
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {

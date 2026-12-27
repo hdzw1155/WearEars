@@ -1,7 +1,7 @@
 package com.hdz.wearcontrol.desktop;
 
 import com.hdz.wearcontrol.Controls;
-import com.hdz.wearcontrol.DesktopCoreBridge.BrandModuleEntry;
+import com.hdz.wearcontrol.DriverProfile;
 import com.hdz.wearcontrol.DesktopCoreBridge.StateSnapshotView;
 import com.hdz.wearcontrol.LocalMeshProtocol;
 import com.hdz.wearcontrol.desktop.DesktopSession.ConnectionPhase;
@@ -149,7 +149,7 @@ public final class WearEarsDesktopApp {
                     }));
         } catch (IOException | InterruptedException | SecurityException ex) {
             System.err.println("[WearEars] Single-instance startup failed: " + ex);
-            DesktopUi ui = new DesktopUi(DesktopTheme.forKey(prefs.uiStyle()), prefs.language());
+            DesktopUi ui = new DesktopUi(prefs);
             SwingUtilities.invokeLater(() -> {
                 ui.applyDefaults();
                 JOptionPane.showMessageDialog(null, ui.note(ui.t(
@@ -240,7 +240,7 @@ public final class WearEarsDesktopApp {
     private void rebuildAppearance() {
         Map<View, Integer> scrollPositions = new EnumMap<>(View.class);
         scrolls.forEach((name, scroll) -> scrollPositions.put(name, scroll.getVerticalScrollBar().getValue()));
-        ui = new DesktopUi(DesktopTheme.forKey(prefs.uiStyle()), prefs.language());
+        ui = new DesktopUi(prefs);
         ui.applyDefaults();
         dialogs.apply(ui);
         root.setBackground(ui.theme.page);
@@ -276,20 +276,22 @@ public final class WearEarsDesktopApp {
         phaseText = ui.label("", 12, true, ui.theme.muted);
         identity.add(ui.row(statusDot, phaseText));
         deviceName = ui.note("");
-        deviceName.setFont(DesktopTheme.font(Font.BOLD, 23));
+        deviceName.setFont(DesktopTheme.font(Font.BOLD, ui.theme.glass() ? 21 : 23));
         deviceName.setForeground(ui.theme.text);
         metadata = ui.note("");
         identity.add(deviceName);
         DesktopUi.Stack summary = ui.stack(8);
         summary.add(identity);
-        summary.add(metadata);
+        if (ui.theme.glass()) identity.add(metadata);
+        else summary.add(metadata);
         quickConnect = ui.button("", true, this::primaryConnectionAction);
         DesktopUi.Button choose = ui.button(ui.t("选择设备", "Choose device"), false, this::chooseDevice);
         connection.add(new DesktopUi.DeviceBar(summary, ui.row(quickConnect, choose)));
         page.add(connection);
 
-        DesktopUi.Stack batterySection = ui.stack(6);
-        batterySection.add(ui.label(ui.t("电量", "Battery"), 14, true, ui.theme.text));
+        String batteryTitle = ui.t("电量", "Battery");
+        DesktopUi.Stack batterySection = ui.theme.glass() ? ui.card(batteryTitle) : ui.stack(6);
+        if (!ui.theme.glass()) batterySection.add(ui.label(batteryTitle, 14, true, ui.theme.text));
         battery = new DesktopBatteryPanel(ui);
         batterySection.add(battery);
 
@@ -328,7 +330,7 @@ public final class WearEarsDesktopApp {
         bluetooth.add(brandLabel);
         bluetooth.add(brandCombo);
         brandCombo.addItem(new BrandChoice(DesktopDriverRegistry.BRAND_AUTO, ui.t("自动识别", "Auto-detect")));
-        for (BrandModuleEntry entry : registry.allBrands()) {
+        for (DriverProfile entry : registry.allBrands()) {
             brandCombo.addItem(new BrandChoice(entry.key, ui.strings.brand(entry.key, entry.displayName)));
         }
         selectBrand(selectedBrand);
@@ -357,6 +359,7 @@ public final class WearEarsDesktopApp {
         devices.add(bluetooth);
 
         DesktopUi.Stack appearance = ui.card(ui.t("外观风格", "Appearance"));
+        appearance.add(DesktopThemePicker.glassOptions(ui, prefs, this::rebuildAppearance));
         appearance.add(DesktopThemePicker.create(ui, theme -> {
             if (theme != ui.theme) {
                 prefs.setUiStyle(theme.key);
@@ -483,7 +486,9 @@ public final class WearEarsDesktopApp {
                         g.setColor(theme.danger);
                         g.fill(DesktopUi.slanted(0, 8, 20, 17, 6));
                     }
-                    int start = supreme ? 26 : 0;
+                    boolean glass = theme.glass() && view == View.MAIN;
+                    if (glass) DesktopGlass.mark(g, theme, 1, getHeight() / 2);
+                    int start = glass ? 31 : supreme ? 26 : 0;
                     DesktopUi.drawText(g, heading(), DesktopTheme.font(Font.BOLD | (supreme ? Font.ITALIC : 0),
                             view == View.MAIN ? 25 : 18), theme.text, start, 0, getWidth() - start - 4, getHeight(), -1);
                 } finally {
@@ -667,7 +672,8 @@ public final class WearEarsDesktopApp {
         DefaultComboBoxModel<DeviceChoice> model = new DefaultComboBoxModel<>();
         DeviceChoice chosen = null;
         for (BtDevice device : devices) {
-            DeviceChoice choice = new DeviceChoice(device, ui.t(device.connected ? "在线" : "已配对",
+            DeviceChoice choice = new DeviceChoice(device, registry.requiresRelay(device.name, null)
+                    ? ui.t("需协同", "Via LAN") : ui.t(device.connected ? "在线" : "已配对",
                     device.connected ? "Online" : "Paired"));
             model.addElement(choice);
             if (selected != null && selected.mac.equals(device.mac)) chosen = choice;
@@ -757,14 +763,13 @@ public final class WearEarsDesktopApp {
     private boolean connectOnlineCandidate(Scan reason, List<BtDevice> ranked) {
         String lastMac = prefs.lastMac();
         String lastBrand = prefs.lastBrand();
-        BtDevice candidate = reason == Scan.WATCHDOG ? registry.findReconnectCandidate(ranked, lastMac, lastBrand)
-                : registry.findAutoConnectCandidate(ranked, lastMac);
+        BtDevice candidate = registry.findReconnectCandidate(ranked, lastMac, lastBrand);
         if (candidate == null) return false;
-        String brand = DesktopDriverRegistry.matchesMac(candidate, lastMac) && registry.findByKey(lastBrand) != null
+        String brand = DesktopDriverRegistry.matchesMac(candidate, lastMac) && registry.direct(candidate.name, lastBrand)
                 ? lastBrand : DesktopDriverRegistry.BRAND_AUTO;
         if (reason == Scan.RECONNECT && selected != null && selected.mac.equals(candidate.mac)
-                && registry.resolve(candidate.name, selectedBrand) != null) brand = selectedBrand;
-        if (registry.resolve(candidate.name, brand) == null) return false;
+                && registry.direct(candidate.name, selectedBrand)) brand = selectedBrand;
+        if (!registry.direct(candidate.name, brand)) return false;
         devices = ranked;
         selected = candidate;
         repopulateDevices();
@@ -816,8 +821,17 @@ public final class WearEarsDesktopApp {
         else scan(Scan.RECONNECT);
     }
 
+    private String relayHint() {
+        return ui.t("此型号使用低功耗蓝牙控制。请在手机或手表上连接，再通过局域网协同控制。",
+                "BLE controls require a phone or watch. Connect there and use LAN sharing.");
+    }
+
     private void connectSelected() {
         if (phase != ConnectionPhase.DISCONNECTED || selected == null || !consentComplete) return;
+        if (registry.requiresRelay(selected.name, selectedBrand)) {
+            dialogs.info(ui.t("需要其他设备协同", "Companion required"), relayHint(), JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
         if (registry.resolve(selected.name, selectedBrand) == null) {
             dialogs.info(ui.t("协议品牌", "Protocol brand"),
                     ui.t("未识别此设备的协议。可在设置中选择适用的品牌后重试。",
@@ -932,14 +946,15 @@ public final class WearEarsDesktopApp {
                 : scanning ? ui.t("正在扫描…", "Scanning…")
                 : selected != null && selected.connected ? ui.t("等待连接耳机控制", "Controls not connected")
                 : ui.t("未连接", "Disconnected"));
-        statusDot.setTone(connected ? (ui.theme == DesktopTheme.SUPREME ? new Color(0x158044) : ui.theme.accent)
+        statusDot.setTone(connected ? (ui.theme.glass() ? new Color(ui.theme.night() ? 0x47E6B2 : 0x008064)
+                : ui.theme == DesktopTheme.SUPREME ? new Color(0x158044) : ui.theme.accent)
                 : linking ? ui.theme.warning : ui.theme.faint);
         String name = (connected || linking) && activeRequest != null ? activeRequest.device.name
                 : connected && !state.name.isBlank() ? state.name : selected != null ? selected.name
                 : ui.t("蓝牙耳机", "Bluetooth earbuds");
         deviceName.setText(name);
         if (connected) {
-            BrandModuleEntry brand = activeRequest == null ? registry.matchByName(state.name)
+            DriverProfile brand = activeRequest == null ? registry.matchByName(state.name)
                     : registry.resolve(activeRequest.device.name, activeRequest.brand);
             String brandName = brand == null ? state.brandName : ui.strings.brand(brand.key, brand.displayName);
             String line = brandName + (state.firmware.isBlank() ? "" : " · " + state.firmware)
@@ -950,6 +965,8 @@ public final class WearEarsDesktopApp {
             metadata.setText(ui.t("正在建立蓝牙控制通道。", "Opening the Bluetooth control channel."));
         } else if (scanFailed) {
             metadata.setText(ui.t("无法读取蓝牙设备。查看协议日志或重试。", "Bluetooth scan failed. Retry or check the protocol trace."));
+        } else if (selected != null && registry.requiresRelay(selected.name, selectedBrand)) {
+            metadata.setText(relayHint());
         } else if (connectFailed) {
             metadata.setText(ui.t("蓝牙控制通道已断开。可重连或切换设备。", "The control channel is disconnected. Reconnect or choose another device."));
         } else if ((scanned || scanning) && registry.findAutoConnectCandidate(devices, prefs.lastMac()) == null) {

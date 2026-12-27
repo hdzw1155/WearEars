@@ -293,7 +293,7 @@ public final class LocalMeshFirewall {
     /**
      * Checks an authenticated inbound command frame:
      * - Always hard-blocks FIND_MY_BUDS and disallowed remote features.
-     * - Read-only mode independently allows only CMD_REFRESH / PING / PONG.
+     * - Read-only mode independently allows only CMD_REFRESH / PING / PONG and peer battery telemetry.
      * - The network filter rejects banned IPs and enforces MAX_CMDS_PER_10S per 10s window.
      */
     public synchronized Decision checkCommand(String remoteIp, LocalMeshProtocol.Frame frame) {
@@ -319,6 +319,7 @@ public final class LocalMeshFirewall {
         }
         if (readOnlyMode && frame.type != LocalMeshProtocol.FrameType.CMD_REFRESH
                 && frame.type != LocalMeshProtocol.FrameType.PING
+                && frame.type != LocalMeshProtocol.FrameType.PEER_BATT
                 && frame.type != LocalMeshProtocol.FrameType.PONG) {
             return denyAndRecord(now, logIp, REASON_READ_ONLY_MODE);
         }

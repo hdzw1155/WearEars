@@ -4,9 +4,14 @@ package com.hdz.wearcontrol;
 final class SessionReports implements Controls.Listener {
     private final ControlHub hub;
     private final TwsClient source;
-    SessionReports(ControlHub hub, TwsClient source) { this.hub = hub; this.source = source; }
+    private final long session;
+    SessionReports(ControlHub hub, TwsClient source) {
+        this.hub = hub;
+        this.source = source;
+        session = hub.state.session;
+    }
     private void deliver(Runnable task) {
-        hub.main.post(() -> { if (hub.links.current(source)) task.run(); });
+        hub.main.post(() -> { if (hub.state.session == session && hub.links.current(source)) task.run(); });
     }
     private void data(Runnable task) {
         int caps = source.caps(), potential = source.potentialCaps(), evidence = source.verifLevel();
@@ -50,6 +55,7 @@ final class SessionReports implements Controls.Listener {
             else TileStore.saveBattery(hub.app, left, right, box, flags, complete);
             boolean hasValue = DeviceState.known(left) || DeviceState.known(right) || DeviceState.known(box);
             if (hasValue) TileStore.noteOk(hub.app);
+            ConnectionPopup.battery(s.address, single, s.left, s.right, s.box, s.charge);
             TileStore.push(hub.app);
             for (ControlHub.UiListener l : hub.views()) l.onBattery(s.left, s.right, s.box, s.charge);
             if (hasValue) hub.transactions.battery(request);
@@ -126,16 +132,20 @@ final class SessionReports implements Controls.Listener {
         FeatureTransactions.Request request = hub.featureTx.receipt(id);
         boolean dispatched = FeatureTransactions.dispatched(request);
         data(() -> {
+            if (id == FeatureId.FIND_MY_BUDS) {
+                hub.featureTx.checkDeadline();
+                if (!hub.featureTx.acceptsFindReport(request, value, dispatched)) return;
+            }
             hub.state.featureValue(id, value);
-            hub.onFeatureValueReported(id, value);
+            hub.featureTx.report(request, id, value, dispatched);
             for (ControlHub.UiListener l : hub.views()) {
                 l.onFeatureValue(id, value);
                 if (id == FeatureId.SPATIAL_AUDIO) l.onSpatial(value != 0);
                 else if (id == FeatureId.EQUALIZER) l.onEqualizer(value);
             }
-            hub.featureTx.report(request, id, value, dispatched);
             if (id == FeatureId.WEAR_STATUS) {
                 hub.featureTx.onFeatureReady(FeatureId.FIND_MY_BUDS);
+                hub.onWearReported();
             }
         });
     }

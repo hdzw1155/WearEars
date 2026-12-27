@@ -12,8 +12,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
 PACKAGE = "com.hdz.wearcontrol"
-VERSION_NAME = "0.5.1"
-VERSION_CODE = 24
+VERSION_NAME = "0.5.5-exp-A"
+VERSION_CODE = 27
 JDK = Path(os.environ.get("WEAREARS_JDK", Path.home() / "android-tools/jdk-ms")) / "bin"
 SDK = Path(os.environ.get("ANDROID_SDK_ROOT") or os.environ.get("ANDROID_HOME") or
            Path(os.environ.get("LOCALAPPDATA", ".")) / "Android/Sdk")
@@ -38,9 +38,21 @@ def javac(tmp, classes, files, libraries=()):
 
 def catalog(tmp, names):
     file = tmp / "InstalledDrivers.java"
-    factories = ",\n            ".join(f"new {PACKAGE}.{MODULES[name]}.Module()" for name in names)
+    rows = []
+    for name in names:
+        row = MODULES[name]
+        if (not name.isidentifier() or not row["label"].strip() or not isinstance(row["modelRequired"], bool)
+                or row["transport"] not in ("CLASSIC", "BLE", "CLASSIC_OR_BLE")
+                or not all(s.isidentifier() for s in row["factory"].split("."))):
+            raise ValueError("Invalid driver metadata: " + name)
+        rows.append(f'new DriverProfile("{name}", {json.dumps(row["label"])}, '
+                    f'DriverProfile.Transport.{row["transport"]}, {str(row["modelRequired"]).lower()}, '
+                    f'new {PACKAGE}.{row["factory"]}.Module())')
+    profiles = ",\n            ".join(rows)
     file.write_text(f"package {PACKAGE};\nfinal class InstalledDrivers {{\n"
-                    f"    static final DriverModule[] ALL = {{\n            {factories}\n    }};\n}}\n",
+                    f"    static final DriverProfile[] PROFILES = {{\n            {profiles}\n    }};\n"
+                    "    static final DriverModule[] ALL = new DriverModule[PROFILES.length];\n"
+                    "    static { for (int i = 0; i < ALL.length; i++) ALL[i] = PROFILES[i].module; }\n}\n",
                     encoding="utf-8")
     return file
 
@@ -94,21 +106,24 @@ def apk(tmp, classes, names):
     gen = tmp / "generated"
     run(BT / "aapt2", "compile", "--dir", ROOT / "app/res", "-o", res)
     run(BT / "aapt2", "link", "-o", unsigned, "-I", ANDROID, "--manifest", ROOT / "app/AndroidManifest.xml",
-        "--java", gen, "--min-sdk-version", "30", "--target-sdk-version", "34",
+        "--java", gen, "--proguard", tmp / "aapt.pro", "--min-sdk-version", "30", "--target-sdk-version", "34",
         "--version-code", VERSION_CODE, "--version-name", VERSION_NAME, "--auto-add-overlay", res)
     javac(tmp, classes, [*(ROOT/"app/src").rglob("*.java"), *gen.rglob("*.java")], [ANDROID, *jars])
     code = tmp / "classes.jar"
     run(JDK / "jar", "cf", code, "-C", classes, ".")
     dex = tmp / "dex"
     dex.mkdir()
-    run(JDK / "java", "-cp", BT / "lib/d8.jar", "com.android.tools.r8.D8", "--release",
-        "--lib", ANDROID, "--min-api", "30", "--output", dex, code, *jars)
+    run(JDK / "java", "-cp", BT / "lib/d8.jar", "com.android.tools.r8.R8", "--release",
+        "--pg-compat", "--no-data-resources", "--map-diagnostics", "warning", "error",
+        "--lib", ANDROID, "--min-api", "30", "--pg-conf", tmp / "aapt.pro",
+        "--pg-conf", ROOT / "app/proguard-rules.pro", "--pg-map-output", tmp / "mapping.txt",
+        "--output", dex, code, *jars)
     with zipfile.ZipFile(unsigned, "a") as archive:
         for file in sorted(dex.glob("*.dex")):
-            archive.write(file, file.name, compress_type=zipfile.ZIP_DEFLATED)
+            archive.write(file, file.name, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
         for notice in (ROOT / "LICENSE", ROOT / "NOTICE", ROOT / "vendor/Apache-2.0.txt",
                        ROOT / "vendor/Protobuf-LICENSE.txt", ROOT / "vendor/NOTICE.md"):
-            archive.write(notice, "assets/licenses/" + notice.name, compress_type=zipfile.ZIP_DEFLATED)
+            archive.write(notice, "assets/licenses/" + notice.name, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
     run(BT / "zipalign", "-f", "4", unsigned, aligned)
     key, alias, password = signing_key()
     signer = [JDK / "java", "-jar", BT / "lib/apksigner.jar"]
@@ -119,12 +134,10 @@ def apk(tmp, classes, names):
         "--v3-signing-enabled", "true", "--v4-signing-enabled", "false", "--out", signed, aligned)
     run(*signer, "verify", "--verbose", "--min-sdk-version", "23", signed)
     run(BT / "zipalign", "-c", "4", signed)
-    with zipfile.ZipFile(signed) as archive:
-        for member in ("AndroidManifest.xml", "resources.arsc", "classes.dex"):
-            if not archive.getinfo(member).file_size:
-                raise ValueError("Empty " + member)
+    run(sys.executable, "-X", "utf8", ROOT / "tests/apk_checks.py", signed, code, *names)
     label = "" if list(names) == list(MODULES) else "-" + ("-".join(names) or "standard")
     output = BUILD / ("WearEars" + label + ".apk")
+    os.replace(tmp / "mapping.txt", output.with_suffix(".mapping.txt"))
     os.replace(signed, output)
     print(output, hashlib.sha256(output.read_bytes()).hexdigest(), flush=True)
 

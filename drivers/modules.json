@@ -1,20 +1,110 @@
 {
-  "vivo": "vivo.VivoGaiaClient",
-  "huawei": "huawei.HuaweiSppClient",
-  "xiaomi": "xiaomi.XiaomiMmaClient",
-  "oppo": "oppo.OppoOpoClient",
-  "edifier": "EdifierClient",
-  "rose": "RoseLinkClient",
-  "nicehck": "NiceHckClient",
-  "sony": "SonyClient",
-  "technics": "TechnicsClient",
-  "samsung": "SamsungBudsClient",
-  "bose": "BoseClient",
-  "soundcore": "SoundcoreClient",
-  "soundpeats": "SoundPeatsClient",
-  "qcy": "QcyClient",
-  "earfun": "EarFunClient",
-  "jbl": "JblClient",
-  "nothing": "NothingClient",
-  "tozo": "TozoClient"
+  "vivo": {
+    "factory": "vivo.VivoGaiaClient",
+    "label": "vivo / iQOO",
+    "transport": "CLASSIC",
+    "modelRequired": false
+  },
+  "huawei": {
+    "factory": "huawei.HuaweiSppClient",
+    "label": "华为 / 荣耀 (Huawei)",
+    "transport": "CLASSIC",
+    "modelRequired": false
+  },
+  "xiaomi": {
+    "factory": "xiaomi.XiaomiMmaClient",
+    "label": "小米 / Redmi (Xiaomi)",
+    "transport": "CLASSIC",
+    "modelRequired": false
+  },
+  "oppo": {
+    "factory": "oppo.OppoOpoClient",
+    "label": "OPPO / 一加 / realme",
+    "transport": "CLASSIC",
+    "modelRequired": false
+  },
+  "edifier": {
+    "factory": "EdifierClient",
+    "label": "漫步者 (Edifier)",
+    "transport": "CLASSIC_OR_BLE",
+    "modelRequired": false
+  },
+  "rose": {
+    "factory": "RoseLinkClient",
+    "label": "弱水时砂 (Rose Technics)",
+    "transport": "CLASSIC_OR_BLE",
+    "modelRequired": false
+  },
+  "nicehck": {
+    "factory": "NiceHckClient",
+    "label": "原道 (NiceHCK)",
+    "transport": "CLASSIC",
+    "modelRequired": false
+  },
+  "sony": {
+    "factory": "SonyClient",
+    "label": "索尼 (Sony)",
+    "transport": "CLASSIC",
+    "modelRequired": false
+  },
+  "technics": {
+    "factory": "TechnicsClient",
+    "label": "松下 (Technics)",
+    "transport": "CLASSIC",
+    "modelRequired": false
+  },
+  "samsung": {
+    "factory": "SamsungBudsClient",
+    "label": "三星 (Galaxy Buds)",
+    "transport": "CLASSIC",
+    "modelRequired": true
+  },
+  "bose": {
+    "factory": "BoseClient",
+    "label": "Bose",
+    "transport": "CLASSIC",
+    "modelRequired": true
+  },
+  "soundcore": {
+    "factory": "SoundcoreClient",
+    "label": "声阔 (Soundcore)",
+    "transport": "CLASSIC",
+    "modelRequired": true
+  },
+  "soundpeats": {
+    "factory": "SoundPeatsClient",
+    "label": "SoundPEATS",
+    "transport": "CLASSIC",
+    "modelRequired": true
+  },
+  "qcy": {
+    "factory": "QcyClient",
+    "label": "QCY",
+    "transport": "BLE",
+    "modelRequired": true
+  },
+  "earfun": {
+    "factory": "EarFunClient",
+    "label": "EarFun",
+    "transport": "CLASSIC",
+    "modelRequired": true
+  },
+  "jbl": {
+    "factory": "JblClient",
+    "label": "JBL",
+    "transport": "CLASSIC",
+    "modelRequired": true
+  },
+  "nothing": {
+    "factory": "NothingClient",
+    "label": "Nothing / CMF",
+    "transport": "CLASSIC",
+    "modelRequired": true
+  },
+  "tozo": {
+    "factory": "TozoClient",
+    "label": "TOZO",
+    "transport": "BLE",
+    "modelRequired": true
+  }
 }

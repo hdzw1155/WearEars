@@ -5,7 +5,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 /** Sony MDR V1/V2 的帧、能力探测与扩展协议格式，未知子类型只读不写，绝不发 COMMAND_2 解绑指令。 */
@@ -41,7 +40,7 @@ final class SonyProtocol {
             new SoundPreset(0xA2, "自定义 2", "Custom 2")
     };
     private static String normalizeName(String name) {
-        return name == null ? "" : name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        return name == null ? "" : ModelName.ascii(name);
     }
 
     // Model and retail names listed by Gadgetbridge's Sony device matrix and SonyHeadphonesClient.
@@ -50,11 +49,16 @@ final class SonyProtocol {
             "linkbuds", "wfl900", "linkbudss", "wfsp800n", "wh1000xm2", "whult900n", "ultwear",
             "wfc500", "wfc510", "wfc710n", "wic100", "wisp600n", "mdrxb950bt");
 
+    private static final java.util.regex.Pattern MODEL_NAME = java.util.regex.Pattern.compile(
+            "(?:le)?(?:sony)?(wh1000xm[3456]|wf1000xm[3456]|whch720n|wfc700n|wfls900n).*");
+
     static boolean matches(String name) {
         String n = normalizeName(name);
-        String model = n.replaceFirst("^(?:le)?(?:sony)?", "");
+        int start = n.startsWith("le") ? 2 : 0;
+        if (n.startsWith("sony", start)) start += 4;
+        String model = n.substring(start);
         if (ADDITIONAL_MODELS.contains(model)) return true;
-        return n.matches("(?:le)?(?:sony)?(wh1000xm[3456]|wf1000xm[3456]|whch720n|wfc700n|wfls900n).*");
+        return MODEL_NAME.matcher(n).matches();
     }
 
     /** 真机实测确认的 Sony 型号；其余候选型号继续标注实验性未验证。 */

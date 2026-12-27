@@ -291,7 +291,9 @@ public class EdifierClient extends WireDriver {
         @Override public boolean matches(String name) {
             if (name == null) return false;
             String n = name.toLowerCase(java.util.Locale.ROOT);
-            return n.matches("(?s).*(edifier|漫步者|neobuds|lollipods|fitbuds|fitclip|w820|w860|w260).*");
+            return n.contains("edifier") || n.contains("漫步者") || n.contains("neobuds")
+                    || n.contains("lollipods") || n.contains("fitbuds") || n.contains("fitclip")
+                    || n.contains("w820") || n.contains("w860") || n.contains("w260");
         }
         @Override public WireDriver create() { return new EdifierClient(); }
     }

@@ -439,6 +439,7 @@ public final class LocalMeshManager {
     }
 
     private final class HostClientSession {
+        final PeerBatterySync.MeshSender battery = new PeerBatterySync.MeshSender();
         private final HostSession host;
         private final Socket socket;
         private final String remoteIp;
@@ -495,6 +496,7 @@ public final class LocalMeshManager {
                 synchronized (LocalMeshManager.this) {
                     if (!canUseHostClient(this)) return;
                     enqueue(LocalMeshProtocol.encodeState(host.snapshot));
+                    battery.send(app, outQueue::offer);
                     writer = daemonThread("WearEars-MeshHostWriter", () -> runWriteLoop(out));
                     writer.start();
                 }
@@ -573,6 +575,14 @@ public final class LocalMeshManager {
                 switch (frame.type) {
                     case PING:
                         enqueue(LocalMeshProtocol.encodePong());
+                        battery.send(app, outQueue::offer);
+                        break;
+                    case PEER_BATT:
+                        postForGeneration(host.gen, () -> {
+                            if (canUseHostClient(this) && firewall.recheckCommand(remoteIp, frame).allowed) {
+                                PeerBatterySync.receive(app, frame.peerBattery);
+                            }
+                        });
                         break;
                     case CMD_NOISE:
                     case CMD_REFRESH:
@@ -765,6 +775,7 @@ public final class LocalMeshManager {
     }
 
     private final class ClientSession {
+        final PeerBatterySync.MeshSender battery = new PeerBatterySync.MeshSender();
         final long gen;
         final ClientListener listener;
         final Socket socket = new Socket();
@@ -811,6 +822,7 @@ public final class LocalMeshManager {
             synchronized (this) {
                 if (!isCurrentClient(session)) return;
                 session.authed = true;
+                session.battery.send(app, session.sendQueue::offer);
                 postClientEvent(session, () -> session.listener.onClientConnected(response.name));
                 session.writer = daemonThread("WearEars-MeshClientWriter", () -> runClientWriter(session, out));
                 session.writer.start();
@@ -827,6 +839,10 @@ public final class LocalMeshManager {
                 if (frame.type == LocalMeshProtocol.FrameType.STATE && frame.state != null) {
                     session.caps = frame.state.caps;
                     postClientEvent(session, () -> session.listener.onClientState(frame.state));
+                } else if (frame.type == LocalMeshProtocol.FrameType.PEER_BATT) {
+                    postForGeneration(session.gen, () -> {
+                        if (isCurrentClient(session)) PeerBatterySync.receive(app, frame.peerBattery);
+                    });
                 } else if (frame.type == LocalMeshProtocol.FrameType.PING) {
                     session.sendQueue.offer(LocalMeshProtocol.encodePong());
                 }
@@ -848,6 +864,7 @@ public final class LocalMeshManager {
                 String frame = session.sendQueue.poll(CLIENT_PING_INTERVAL_MS, TimeUnit.MILLISECONDS);
                 if (!isCurrentClient(session) || !session.authed) return;
                 LocalMeshProtocol.writeFrame(out, frame == null ? LocalMeshProtocol.encodePing() : frame);
+                if (frame == null) session.battery.send(app, session.sendQueue::offer);
             }
         } catch (IOException | RuntimeException ignored) {
         } catch (InterruptedException interrupted) {

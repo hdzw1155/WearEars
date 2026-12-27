@@ -385,8 +385,16 @@ public final class ProtocolRobustnessChecks {
     private static void wireDrivers(Random random) {
         check(InstalledDrivers.ALL.length == WIRE_FIXTURES.size(), "fixture coverage for every installed driver");
         Set<String> tested = new HashSet<>();
-        for (DriverModule module : InstalledDrivers.ALL) {
+        Set<String> keys = new HashSet<>();
+        for (DriverProfile profile : InstalledDrivers.PROFILES) {
+            DriverModule module = profile.module;
             WireFixture fixture = fixtureFor(module);
+            check(keys.add(profile.key) && !profile.displayName.isEmpty(), "unique driver " + profile.key);
+            WireRig bound = new WireRig(module, fixture);
+            UUID[] services = bound.driver.services(null);
+            int[] channels = bound.driver.channels();
+            boolean classic = (services != null && services.length > 0) || (channels != null && channels.length > 0);
+            check(classic == profile.canUseClassic(), "transport declaration for " + fixture.name);
             check(tested.add(fixture.name), "duplicate driver fixture " + fixture.name);
             wireNullAndEmptyChunksAreNoOps(module, fixture);
             wireFragmentsAndLengthBounds(module, fixture);
@@ -734,7 +742,7 @@ public final class ProtocolRobustnessChecks {
 
     private static final FeatureDescriptor LOW_LATENCY_SPEC = FeatureDescriptor.toggle(LOW_LATENCY, VERIF_REAL, false);
     private static final FeatureDescriptor MULTIPOINT_SPEC = FeatureDescriptor.toggle(MULTIPOINT, VERIF_REAL, false);
-    private static final FeatureDescriptor FIND_SPEC = FeatureDescriptor.findBuds(VERIF_REAL, false);
+    private static final FeatureDescriptor FIND_SPEC = FeatureDescriptor.findBuds(VERIF_REAL, false, null, "", "", 30_000);
     private static final FeatureDescriptor WEAR_SPEC = FeatureDescriptor.readOnly(WEAR_STATUS, VERIF_REAL, false);
     private static final OptionItem ONE = new OptionItem(1, "标准", "Standard");
     private static final FeatureDescriptor ANC_SPEC = FeatureDescriptor.choice(ANC_LEVEL, VERIF_REAL,
@@ -773,6 +781,10 @@ public final class ProtocolRobustnessChecks {
         final EnumMap<FeatureId, Boolean> outcomes = new EnumMap<>(FeatureId.class);
 
         @Override public boolean live() { return state.connected && !state.parked; }
+        @Override public long nowMs() { return clock.now; }
+        @Override public boolean canStartFind(int target) {
+            return FindBudsGuard.hasFailSafe(state.featureSpec(FIND_MY_BUDS));
+        }
         @Override public boolean writable(FeatureId id, int value) {
             FeatureDescriptor spec = state.featureSpec(id);
             return state.isFeatureWritable(id) && spec.isValidValue(value)

@@ -5,10 +5,13 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <!-- 旋转表圈/表冠的短脉冲震感直接走 Vibrator, 需要这条普通权限 -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Optional phone connection card. Never start a background service for it. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 本机单端空间音频 DSP (AudioEffect / DynamicsProcessing) 所需普通权限 -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- 纯局域网多端本地协同所需权限（仅限私有局域网，不联网） -->
@@ -56,8 +59,17 @@
             android:exported="false"
             android:label="@string/spatial_lab_title" />
 
+        <receiver android:name=".PhoneWidgetProvider" android:exported="false"
+            android:enabled="@bool/widget_enabled" android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/wearears_widget_2x2_info" />
+        </receiver>
         <receiver android:name=".TileConnectionReceiver" android:exported="true">
             <intent-filter>
+                <action android:name="android.bluetooth.device.action.BATTERY_LEVEL_CHANGED" />
                 <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
                 <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
                 <action android:name="android.bluetooth.adapter.action.STATE_CHANGED" />
@@ -95,7 +107,7 @@
         <service
             android:name=".QuickSettingsTileService"
             android:exported="true"
-            android:icon="@drawable/ic_anc"
+            android:icon="@drawable/ic_stat_notif"
             android:label="@string/qs_tile_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>

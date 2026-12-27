@@ -35,6 +35,14 @@ public class SpatialLabDialView extends View {
     private static final int COL_ORB_HALO = 0x444C8DFF;
     private static final int COL_VECTOR = 0x884C8DFF;
     private static final int COL_WAVE = 0x555EDDA6;
+    private static final float[] TICK_X = new float[24], TICK_Y = new float[24];
+    static {
+        for (int i = 0; i < 24; i++) {
+            double rad = Math.toRadians(i * 15.0);
+            TICK_X[i] = (float) Math.sin(rad);
+            TICK_Y[i] = (float) Math.cos(rad);
+        }
+    }
 
     private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint guidePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -54,6 +62,7 @@ public class SpatialLabDialView extends View {
     private float density;
     private float azimuthDeg = 0.0f; // [0, 360)
     private boolean playing = false;
+    private boolean pulseEnabled = true, glass;
     private boolean dragging = false;
     private int lastDetentBucket = 0;
     private OnAzimuthChangeListener listener;
@@ -121,6 +130,8 @@ public class SpatialLabDialView extends View {
     private int tickCardinalColor = COL_TICK_CARDINAL;
 
     public void applyUiStyle(int uiStyle) {
+        glass = StyleChoice.glass(uiStyle);
+        pulseEnabled = NeoStyle.motion(getContext(), uiStyle);
         boolean light = NeoStyle.light(uiStyle);
         int accent = NeoStyle.accentColor(uiStyle);
         int pulse = NeoStyle.pulseColor(uiStyle);
@@ -259,7 +270,7 @@ public class SpatialLabDialView extends View {
         float cy = h * 0.5f;
         float minDim = Math.min(w, h);
         float orbRadius = Math.max(8.0f * density, minDim * 0.056f);
-        float ringRadius = minDim * 0.5f - orbRadius - 12.0f * density;
+        float ringRadius = minDim * .5f - (glass ? 1.85f * orbRadius + 14*density : orbRadius + 12*density);
         if (ringRadius < 24.0f * density) {
             ringRadius = minDim * 0.36f;
         }
@@ -271,10 +282,8 @@ public class SpatialLabDialView extends View {
 
         // 24 graduated 15° tick marks
         for (int i = 0; i < 24; i++) {
-            double rad = Math.toRadians(i * 15.0);
             boolean cardinal = (i % 6 == 0);
-            float sin = (float) Math.sin(rad);
-            float cos = (float) Math.cos(rad);
+            float sin = TICK_X[i], cos = TICK_Y[i];
             float inner = ringRadius - (cardinal ? 6.5f : 3.5f) * density;
             float outer = ringRadius + (cardinal ? 2.5f : 1.0f) * density;
             tickPaint.setColor(cardinal ? tickCardinalColor : tickColor);
@@ -283,7 +292,7 @@ public class SpatialLabDialView extends View {
         }
 
         // Cardinal labels (0°, R, 180°, L) positioned just outside the ring
-        float labelR = ringRadius + 11.0f * density;
+        float labelR = glass ? minDim * .5f - 7*density : ringRadius + 11*density;
         float textHalf = (labelPaint.descent() + labelPaint.ascent()) * 0.5f;
         canvas.drawText("0°", cx, cy - labelR - textHalf, labelPaint);
         canvas.drawText("R", cx + labelR, cy - textHalf, labelPaint);
@@ -324,7 +333,8 @@ public class SpatialLabDialView extends View {
         canvas.drawCircle(cx, cy, headR, headStrokePaint);
 
         // Animated soundwave pulse ring around orb when actively playing
-        if (playing) {
+        if (playing && pulseEnabled && (!glass || (hasWindowFocus() && isShown()
+                && getWindowVisibility() == VISIBLE && GlassBackdropView.isScreenOn(this)))) {
             long t = SystemClock.uptimeMillis() % 1100L;
             float phase = t / 1100.0f;
             float pulseR = orbRadius + phase * 14.0f * density;
@@ -339,5 +349,15 @@ public class SpatialLabDialView extends View {
         canvas.drawCircle(ox, oy, haloR, orbHaloPaint);
         canvas.drawCircle(ox, oy, orbRadius, orbPaint);
         canvas.drawCircle(ox, oy, orbRadius * 0.42f, orbCorePaint);
+    }
+
+    @Override public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (glass && focus && playing && pulseEnabled) invalidate();
+    }
+
+    @Override public void onScreenStateChanged(int state) {
+        super.onScreenStateChanged(state);
+        if (glass && state == SCREEN_STATE_ON && playing && pulseEnabled) invalidate();
     }
 }

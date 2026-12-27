@@ -1,7 +1,6 @@
 package com.hdz.wearcontrol;
 
 import java.util.Arrays;
-import java.util.Locale;
 import java.util.UUID;
 
 /** Nothing X / NT Link over the vendor RFCOMM service, including its event frame direction. */
@@ -36,7 +35,7 @@ final class NothingProtocol {
     }
     static Model model(String name) {
         if (name == null) return null;
-        String n = name.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        String n = ModelName.words(name);
         if (n.startsWith("ear (")) n = "nothing " + n;
         if (n.startsWith("cmf by nothing ")) n = "cmf " + n.substring("cmf by nothing ".length());
         for (Model m : Model.values()) if (n.equals(m.name)) return m;

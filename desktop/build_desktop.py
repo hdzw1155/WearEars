@@ -18,7 +18,7 @@ import zipfile
 DESKTOP_DIR = Path(__file__).resolve().parent
 ROOT = DESKTOP_DIR.parent
 sys.path.insert(0, str(ROOT))
-from build import VERSION_NAME
+from build import VERSION_NAME, MODULES, catalog
 OUT_DIR = ROOT / "build" / "desktop"
 JDK = Path(os.environ.get("WEAREARS_JDK", Path.home() / "android-tools" / "jdk-ms")) / "bin"
 WINDIR = Path(os.environ.get("SystemRoot") or os.environ.get("WINDIR") or "")
@@ -53,10 +53,8 @@ def run_cmd(args, cwd=ROOT, check=True):
 def collect_java_sources():
     files = []
     files.extend((ROOT / "core" / "src").rglob("*.java"))
-    for drv in sorted((ROOT / "drivers").iterdir()):
-        src = drv / "src"
-        if src.is_dir():
-            files.extend(src.rglob("*.java"))
+    for name in MODULES:
+        files.extend((ROOT / "drivers" / name / "src").rglob("*.java"))
     files.extend((DESKTOP_DIR / "src").rglob("*.java"))
     return sorted(files)
 
@@ -87,6 +85,7 @@ def build_jar(bridge_exe=None):
 
     with tempfile.TemporaryDirectory(prefix="wearears-desktop-") as tmp_str:
         tmp = Path(tmp_str)
+        java_files.append(catalog(tmp, MODULES))
         classes = tmp / "classes"
         classes.mkdir()
         sources_list = tmp / "sources.txt"
@@ -316,7 +315,7 @@ def build_standalone_single_exe(jar_path):
     return out_exe
 
 
-def run_tests(jar_path):
+def run_tests(jar_path, offline=False):
     test_files = sorted((DESKTOP_DIR / "tests").rglob("*.java"))
     print(f"[desktop] Compiling and running {len(test_files)} desktop test suite(s)...")
     with tempfile.TemporaryDirectory(prefix="wearears-desktop-test-") as tmp_str:
@@ -343,7 +342,7 @@ def run_tests(jar_path):
             "-ea",
             "-Dfile.encoding=UTF-8",
             "-cp", cp,
-            "com.hdz.wearcontrol.desktop.DesktopChecks",
+            "com.hdz.wearcontrol.desktop.DesktopChecks", *(["--offline"] if offline else []),
         ])
 
 
@@ -379,14 +378,14 @@ def verify_bridge_smoke(exe_path):
 
 def main():
     parser = argparse.ArgumentParser(description="Build and verify WearEars Desktop for Windows.")
-    parser.add_argument("action", nargs="?", default="verify", choices=("build", "test", "verify", "exe", "run"))
+    parser.add_argument("action", nargs="?", default="verify", choices=("build", "test", "offline", "verify", "exe", "run"))
     args = parser.parse_args()
 
     if args.action == "build":
         exe_path = build_bridge()
         build_jar(exe_path)
-    elif args.action == "test":
-        run_tests(build_jar(build_bridge()))
+    elif args.action in ("test", "offline"):
+        run_tests(build_jar(build_bridge()), offline=args.action == "offline")
     elif args.action == "exe":
         exe_path = build_bridge()
         jar_path = build_jar(exe_path)

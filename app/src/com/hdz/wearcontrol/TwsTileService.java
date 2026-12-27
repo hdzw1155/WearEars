@@ -74,6 +74,8 @@ public class TwsTileService extends TileService {
             return TileFutures.immediate(tile(
                     TileLayouts.openControl(lc, R.string.tile_disclaimer_required), FALLBACK_VERSION));
         }
+        // Opening or refreshing the Watch Tile opportunistically emits a short peer-battery beacon.
+        PeerBatterySync.open(this, null);
         boolean permitted = Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
                 == PackageManager.PERMISSION_GRANTED;
         final int[] connection = {BluetoothLink.UNKNOWN};
@@ -110,8 +112,9 @@ public class TwsTileService extends TileService {
         boolean hasActivePending = snapshot.pendingMode >= 0 && end > now;
         TileSnapshot effective = (snapshot.pendingMode >= 0 && !hasActivePending)
                 ? snapshot.withoutPending() : snapshot;
-        final int tileStyle = AppPrefs.tileStyle(lc);
-        final String version = TileRenderSpec.version(effective, tileStyle, AppPrefs.lang(lc));
+        final int tileStyle = TileResources.styleOf(lc);
+        final int material = StyleChoice.glass(tileStyle) ? AppPrefs.glassMaterial(lc) : GlassOptions.LENS;
+        final String version = TileRenderSpec.version(effective, tileStyle, AppPrefs.lang(lc), material);
         try {
             TileActions actions = new TileActions(lc);
             LayoutElementBuilders.Layout layout = TileLayouts.build(lc, effective, tileStyle, actions, sideDp);

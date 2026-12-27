@@ -283,6 +283,8 @@ public class VivoGaiaClient extends WireDriver {
         return list.toArray(new FeatureDescriptor[0]);
     }
 
+    @Override public int wearQueryIntervalMs() { return 2_500; }
+
     @Override
     public void queryFeature(FeatureId id) {
         if (id == null) return;

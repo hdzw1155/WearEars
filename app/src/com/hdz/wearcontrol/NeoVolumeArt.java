@@ -29,6 +29,34 @@ final class NeoVolumeArt {
     private final Path path = new Path();
     private final Path clip = new Path();
 
+    private GlassMeter meter;
+    private GlassSurface thumb, lockedButton, unlockedButton;
+
+    void glass(android.view.View host, int style, float density) {
+        glass(host.getContext(), style, density);
+        thumb.attachHost(host, 0f, 0f);
+        lockedButton.attachHost(host, 0f, 0f);
+        unlockedButton.attachHost(host, 0f, 0f);
+    }
+
+    void glass(android.content.Context ctx, int style, float density) {
+        meter = new GlassMeter(style, density, 5 * density);
+        thumb = new GlassSurface(ctx, style, GlassSurface.PRIMARY);
+        lockedButton = new GlassSurface(ctx, style, GlassSurface.BUTTON);
+        unlockedButton = new GlassSurface(ctx, style, GlassSurface.PRIMARY);
+    }
+
+    void layoutGlass(float w, float h, float right, float d) {
+        if (thumb == null || w <= 0f || h <= 0f || right <= 0f) return;
+        float half = Math.min(15f * d, right / 2f);
+        thumb.setBounds(0, 0, Math.round(2 * half), Math.round(20f * d));
+        float cx = w - h / 2f, cy = h / 2f;
+        lockedButton.offset(cx - h * 0.5f, cy - h * 0.5f);
+        unlockedButton.offset(cx - h * 0.5f, cy - h * 0.5f);
+        lockedButton.setBounds(0, 0, Math.round(h), Math.round(h));
+        unlockedButton.setBounds(0, 0, Math.round(h), Math.round(h));
+    }
+
     NeoVolumeArt() {
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeCap(Paint.Cap.ROUND);
@@ -46,13 +74,39 @@ final class NeoVolumeArt {
     void draw(Canvas c, int family, float w, float h, float frac, float fillX, float trackRight,
               float press, boolean unlocked, float lockScale, float phase, float energy, float d) {
         if (w <= 0f || h <= 0f || trackRight <= 0f) return;
-        if (family == AppPrefs.STYLE_CLASSIC) drawClassic(c, h, frac, fillX, trackRight, press, d);
+        if (StyleChoice.glass(family)) drawGlass(c, family, h, fillX, trackRight, press, d);
+        else if (family == AppPrefs.STYLE_CLASSIC) drawClassic(c, h, frac, fillX, trackRight, press, d);
         else if (family == AppPrefs.STYLE_LIQUID) drawLiquid(c, h, frac, fillX, trackRight, phase, energy, d);
         else drawMinimal(c, h, frac, fillX, trackRight, press, d);
         drawLockButton(c, family, w, h, unlocked, lockScale, d);
     }
 
-    // ---------------- 新极简 ----------------
+    private void drawGlass(Canvas c, int style, float h, float x, float right, float press, float d) {
+        float y = h/2, half = Math.min(15*d,right/2);
+        float radius = 10*d;
+        // The track starts under the thumb at zero and meets its left edge exactly.
+        float leading = x-half;
+        // Cover the inset of the rounded highlight without showing any fill at zero.
+        meter.draw(c,0,y,right,5*d,leading > 0 ? leading + .8f*d : 0);
+        c.save();
+        c.translate(x,y);
+        c.scale(1,1+.1f*press);
+        if (!StyleChoice.solid(style)) {
+            fill.setShader(null);
+            fill.setColor(NeoStyle.light(style) ? 0x22304860 : 0x45010A14);
+            c.drawRoundRect(-half,-radius+d,half,radius+2*d,radius,radius,fill);
+        }
+        thumb.offset(x - half, y - radius);
+        c.translate(-half, -radius);
+        thumb.draw(c);
+        if (!StyleChoice.solid(style)) {
+            stroke.setShader(null);
+            stroke.setStrokeWidth(1.15f*d);
+            stroke.setColor(0xECFFFFFF);
+            c.drawArc(3*d,2*d,2*half-3*d,1.6f*radius,212,108,false,stroke);
+        }
+        c.restore();
+    }
 
     private void drawMinimal(Canvas c, float h, float frac, float fillX, float trackRight,
                              float press, float d) {
@@ -251,7 +305,18 @@ final class NeoVolumeArt {
         float r = (h / 2f - 1.5f * d) * scale;
         float cx = w - h / 2f, cy = h / 2f;
         int bg, border, icon;
-        if (family == AppPrefs.STYLE_CLASSIC) {
+        if (StyleChoice.glass(family)) {
+            GlassSurface button = unlocked ? unlockedButton : lockedButton;
+            c.save();
+            c.translate(cx,cy);
+            c.scale(scale,scale);
+            c.translate(-h/2,-h/2);
+            button.draw(c);
+            c.restore();
+            drawLock(c,cx,cy,unlocked,unlocked ? NeoStyle.accentColor(family) : NeoStyle.lockColor(family),
+                    1.23f*d*scale);
+            return;
+        } else if (family == AppPrefs.STYLE_CLASSIC) {
             bg = unlocked ? CLASSIC_BLUE_DEEP : 0xFF1B2436;
             border = unlocked ? 0x00000000 : 0x2E4C8DFF;
             icon = unlocked ? 0xFFFFFFFF : 0xFFB8CEEE;

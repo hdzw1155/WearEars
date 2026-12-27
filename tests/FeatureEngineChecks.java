@@ -47,6 +47,8 @@ public final class FeatureEngineChecks {
         boolean connected = true;
 
         @Override public boolean live() { return connected; }
+        @Override public long nowMs() { return clock.now; }
+        @Override public boolean canStartFind(int target) { return true; }
         @Override public boolean writable(FeatureId id, int value) {
             Boolean allow = writables.get(id);
             return connected && (allow == null || allow);
@@ -148,7 +150,9 @@ public final class FeatureEngineChecks {
         s.featureSpec(eqSpec);
         check(!s.isFeatureWritable(FeatureId.WEAR_STATUS), "READ_ONLY feature is never writable");
         check(!s.isFeatureWritable(FeatureId.LOW_LATENCY), "TOGGLE without initial value is not writable yet");
-        check(s.isFeatureWritable(FeatureId.FIND_MY_BUDS), "ACTION_TARGET FIND_MY_BUDS is writable once spec confirmed");
+        check(s.isFeatureWritable(FeatureId.FIND_MY_BUDS), "Find My Buds action descriptor is exposed behind safety gates");
+        s.featureSpec(FeatureDescriptor.findBuds(Controls.VERIF_REAL, false, null, "", "", 30_000));
+        check(s.isFeatureWritable(FeatureId.FIND_MY_BUDS), "synthetic driver with verified autonomous stop");
         check(!s.isFeatureWritable(FeatureId.ANC_LEVEL), "ANC_LEVEL requires CAP_NOISE and MODE_ANC");
         s.capabilities(Controls.CAP_NOISE, Controls.CAP_NOISE);
         s.mode = Controls.MODE_OFF;
@@ -411,7 +415,9 @@ public final class FeatureEngineChecks {
                 "confirmed start finishes write lane while keeping ringing state active");
 
         // 30s auto-stop timer
-        h.clock.tick(FeatureTransactions.FIND_RING_MAX_MS - 1);
+        h.clock.tick(15000);
+        tx.report(null, FeatureId.FIND_MY_BUDS, 3, false);
+        h.clock.tick(FeatureTransactions.FIND_RING_MAX_MS - 15001);
         check(h.writeIds.size() == 1, "does not auto-stop before 30000ms");
         h.clock.tick(1);
         check(h.writeIds.size() == 2 && h.writeIds.get(1) == FeatureId.FIND_MY_BUDS
@@ -438,6 +444,11 @@ public final class FeatureEngineChecks {
                 && h.writeIds.get(3) == FeatureId.FIND_MY_BUDS && h.writeVals.get(3) == 0,
                 "unsolicited WEAR_STATUS in-ear triggers immediate FIND_MY_BUDS=0 kill-switch");
 
+        check(!tx.begin(FeatureId.FIND_MY_BUDS, 1), "pending stop has priority over restart");
+        check(h.claims.get(3).getAsBoolean(), "claim stop after insertion");
+        h.flushes.get(3).run();
+        tx.report(tx.receipt(FeatureId.FIND_MY_BUDS), FeatureId.FIND_MY_BUDS, 0, true);
+
         // Find Buds 4000ms timeout
         tx.onWearStatus(DeviceState.WEAR_NONE);
         h.values.put(FeatureId.FIND_MY_BUDS, 0);
@@ -449,6 +460,40 @@ public final class FeatureEngineChecks {
                 "unflushed FIND_MY_BUDS lane times out at 4000ms and clears ringing");
     }
 
+    private static void deadlineContracts() {
+        class Clock implements FindBudsGuard.Scheduler {
+            Runnable task;
+            int stops;
+            long now;
+            @Override public long nowMs() { return now; }
+            @Override public void later(Runnable work, long ms) {
+                check(ms == 30000 && task == null, "one absolute timer per ringing session");
+                task = work;
+            }
+            @Override public void cancel(Runnable work) { if (task == work) task = null; }
+        }
+        Clock clock = new Clock();
+        FindBudsGuard guard = new FindBudsGuard(clock, () -> clock.stops++);
+        guard.arm();
+        Runnable old = clock.task;
+        guard.arm();
+        check(clock.task == old, "duplicate telemetry never postpones the deadline");
+        guard.clear();
+        guard.arm();
+        old.run();
+        check(guard.armed() && clock.stops == 0, "a cancelled timer cannot stop a new peer");
+        guard.wear(DeviceState.WEAR_UNKNOWN);
+        guard.wear(DeviceState.WEAR_BOTH);
+        guard.wear(DeviceState.WEAR_RIGHT);
+        check(clock.stops == 1 && clock.task == null && !guard.armed(), "reinsertion stops once");
+        guard.arm();
+        Runnable due = clock.task;
+        clock.now += FindBudsGuard.MAX_MS;
+        due.run();
+        due.run();
+        check(!guard.armed() && clock.stops == 2, "no acknowledgement required to stop");
+    }
+
     public static void main(String[] args) {
         optionAndDescriptorContracts();
         deviceStateFeatureMaps();
@@ -456,6 +501,7 @@ public final class FeatureEngineChecks {
         transactionCoalescingAndReadback();
         couplingAbortAndLinkEnded();
         findBudsSafetyContracts();
+        deadlineContracts();
         System.out.println("PASS " + checks + " feature engine checks");
     }
 }

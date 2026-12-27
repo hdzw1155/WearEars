@@ -19,10 +19,19 @@ public final class FeatureDescriptor {
     public final int maxValue;
     public final String limitZh;
     public final String limitEn;
+    /** Zero unless autonomous stop on link loss was verified on this model AND firmware. */
+    public final int autonomousStopMs;
 
     public FeatureDescriptor(FeatureId id, Kind kind, int verif, int safety, int parentModeMask,
                              boolean devOnly, OptionItem[] options, int minValue, int maxValue,
                              String limitZh, String limitEn) {
+        this(id, kind, verif, safety, parentModeMask, devOnly, options, minValue, maxValue, limitZh, limitEn, 0);
+    }
+
+    private FeatureDescriptor(FeatureId id, Kind kind, int verif, int safety, int parentModeMask,
+                              boolean devOnly, OptionItem[] options, int minValue, int maxValue,
+                              String limitZh, String limitEn, int autonomousStopMs) {
+        this.autonomousStopMs = autonomousStopMs;
         if (id == null) throw new IllegalArgumentException("id must not be null");
         if (kind == null) throw new IllegalArgumentException("kind must not be null");
         this.id = id;
@@ -113,8 +122,14 @@ public final class FeatureDescriptor {
 
     public static FeatureDescriptor findBuds(int verif, boolean devOnly, OptionItem[] options,
                                              String limitZh, String limitEn) {
+        return findBuds(verif, devOnly, options, limitZh, limitEn, 0);
+    }
+
+    // No shipped driver has verified this bound. Do not derive it from model names or wire ACKs.
+    static FeatureDescriptor findBuds(int verif, boolean devOnly, OptionItem[] options,
+                                      String limitZh, String limitEn, int autonomousStopMs) {
         return new FeatureDescriptor(FeatureId.FIND_MY_BUDS, Kind.ACTION_TARGET, verif,
-                SAFETY_FIND_BUDS, 0, devOnly, options, 0, 3, limitZh, limitEn);
+                SAFETY_FIND_BUDS, 0, devOnly, options, 0, 3, limitZh, limitEn, autonomousStopMs);
     }
 
     public OptionItem findOption(int value) {

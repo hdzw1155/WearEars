@@ -8,6 +8,7 @@ import android.content.IntentFilter;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.SystemClock;
+import android.util.Log;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.widget.CompoundButton;
@@ -25,6 +26,7 @@ final class VolumePanel implements MainPanel {
     private final SuprematistDialView dial;
     private boolean registered;
     private long lastHaptic;
+    private int displayedPercent = -1;
     private final VolumeGuard guard = new VolumeGuard();
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) { refreshVolume(); }
@@ -43,8 +45,8 @@ final class VolumePanel implements MainPanel {
         }
         if (bar != null) {
             bar.setVolumeGuard(guard);
-            int uiStyle = AppPrefs.uiStyle(activity);
-            bar.setStyle(AppPrefs.family(uiStyle));
+            int uiStyle = NeoStyle.current(activity);
+            bar.setStyle(StyleChoice.glass(uiStyle) ? uiStyle : AppPrefs.family(uiStyle));
             if (AppPrefs.isNeo(uiStyle)) {
                 bar.setLockColor(NeoStyle.lockColor(uiStyle));
                 bar.setNeoColors(NeoStyle.volumeFill(uiStyle), NeoStyle.volumeTrack(uiStyle));
@@ -53,6 +55,7 @@ final class VolumePanel implements MainPanel {
             bar.setOnLevelChangeListener(new VolumeBarView.OnLevelChangeListener() {
                 @Override public void onLevelChanged(int level, int max) { volume(level, max); }
                 @Override public void onLockChanged() { refreshVolume(); }
+                @Override public void onDragSettled() { refreshVolume(); }
                 @Override public void onLockedIncrease() {
                     Toast.makeText(activity, R.string.volume_locked, Toast.LENGTH_SHORT).show();
                 }
@@ -66,7 +69,8 @@ final class VolumePanel implements MainPanel {
     @Override public void render(DeviceState state, int pendingMode) { }
     @Override public void resume() {
         guard.lock();
-        boolean show = AppPrefs.showVolume(activity);
+        if (bar != null) bar.setPanelActive(true);
+        boolean show = AppPrefs.showVolumeForStyle(activity, NeoStyle.current(activity));
         if (card != null) card.setVisibility(show ? View.VISIBLE : View.GONE);
         if (dial != null) dial.setVolumeEnabled(show);
         refreshVolume();
@@ -79,16 +83,19 @@ final class VolumePanel implements MainPanel {
                     activity.registerReceiver(receiver, filter);
                 }
                 registered = true;
-            } catch (RuntimeException ignored) { }
+            } catch (RuntimeException failure) {
+                Log.w("VolumePanel","Volume change receiver unavailable",failure);
+            }
         }
     }
 
     @Override public void pause() {
         guard.lock();
-        if (bar != null) bar.cancelInteraction();
+        if (bar != null) bar.setPanelActive(false);
         if (dial != null) dial.cancelVolumeInteraction();
         if (registered) {
-            try { activity.unregisterReceiver(receiver); } catch (RuntimeException ignored) { }
+            try { activity.unregisterReceiver(receiver); }
+            catch (RuntimeException failure) { Log.w("VolumePanel","Cannot unregister volume receiver",failure); }
             registered = false;
         }
     }
@@ -100,10 +107,14 @@ final class VolumePanel implements MainPanel {
         try {
             int current = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
             int safe = guard.limit(current, level, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+            if (bar != null && (safe != level || !guard.isUnlocked())) bar.limitDrag(safe);
             if (safe != current) audio.setStreamVolume(AudioManager.STREAM_MUSIC, safe, 0);
             hitHighGuard = wasUnlocked && guard.needsHighConfirmation();
+        } catch (RuntimeException failure) {
+            Log.w("VolumePanel","Media volume adjustment failed",failure);
+            refreshVolume();
+            return;
         }
-        catch (RuntimeException ignored) { refreshVolume(); return; }
         refreshVolume();
         if (hitHighGuard) {
             Toast.makeText(activity, R.string.volume_high_guard, Toast.LENGTH_LONG).show();
@@ -123,14 +134,21 @@ final class VolumePanel implements MainPanel {
             int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
             int current = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
             guard.observe(current, max);
-            if (bar != null) { bar.setLevel(current, max); bar.invalidate(); }
+            if (bar != null) bar.setLevel(current, max);
             if (dial != null) { dial.setVolume(current, max); dial.invalidate(); }
-            if (value != null) value.setText((max > 0 ? Math.round(current * 100f / max) : 0) + "%");
-        } catch (RuntimeException ignored) { }
+            int shown = bar != null && bar.ownsPosition() ? bar.getLevel() : current;
+            int percent = max > 0 ? Math.round(shown * 100f / max) : 0;
+            if (value != null && displayedPercent != percent) {
+                displayedPercent = percent;
+                value.setText(percent + "%");
+            }
+        } catch (RuntimeException failure) {
+            Log.w("VolumePanel","Media volume refresh failed",failure);
+        }
     }
 
     private void haptic(int kind) {
         try { activity.getWindow().getDecorView().performHapticFeedback(kind); }
-        catch (RuntimeException ignored) { }
+        catch (RuntimeException failure) { Log.w("VolumePanel","Volume haptic unavailable",failure); }
     }
 }

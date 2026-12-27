@@ -88,9 +88,14 @@ final class DeviceSelector {
     static boolean wristWatch(BluetoothClass c) {
         return c != null && c.getDeviceClass() == BluetoothClass.Device.WEARABLE_WRIST_WATCH;
     }
-    private static boolean sink(BluetoothDevice d, BluetoothClass deviceClass) {
-        if (deviceClass != null) {
-            switch (deviceClass.getDeviceClass()) {
+    static boolean connectionCardTarget(BluetoothDevice device) {
+        BluetoothClass type = device.getBluetoothClass();
+        if (phone(type) || wristWatch(type)) return false;
+        return headsetClass(type) || DriverRegistry.known(device);
+    }
+    private static boolean headsetClass(BluetoothClass type) {
+        if (type != null) {
+            switch (type.getDeviceClass()) {
                 case BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES:
                 case BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET:
                 case BluetoothClass.Device.AUDIO_VIDEO_HANDSFREE:
@@ -98,6 +103,10 @@ final class DeviceSelector {
                 default: break;
             }
         }
+        return false;
+    }
+    private static boolean sink(BluetoothDevice d, BluetoothClass deviceClass) {
+        if (headsetClass(deviceClass)) return true;
         ParcelUuid[] ids = d.getUuids();
         if (ids != null) for (ParcelUuid id : ids) if (id != null && AUDIO_SINK_UUIDS.contains(id.getUuid())) return true;
         return false;

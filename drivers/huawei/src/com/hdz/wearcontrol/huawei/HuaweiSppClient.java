@@ -207,6 +207,8 @@ public class HuaweiSppClient extends WireDriver {
         return list.toArray(new FeatureDescriptor[0]);
     }
 
+    @Override public int wearQueryIntervalMs() { return 60_000; }
+
     @Override
     public void queryFeature(FeatureId id) {
         if (id == null) return;

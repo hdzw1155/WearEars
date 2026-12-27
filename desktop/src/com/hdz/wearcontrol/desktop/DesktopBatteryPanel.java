@@ -14,6 +14,8 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Shape;
 import java.awt.event.HierarchyEvent;
+import java.awt.geom.Arc2D;
+import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.PathIterator;
 
@@ -86,6 +88,8 @@ final class DesktopBatteryPanel extends JPanel {
             case MINIMAL: height = single ? 86 : 157; break;
             case CLASSIC: height = 117; break;
             case LIQUID: height = 153; break;
+            case GLASS:
+            case GLASS_NIGHT: height = 110; break;
             default: throw new AssertionError(theme);
         }
         return new Dimension(0, height);
@@ -101,6 +105,10 @@ final class DesktopBatteryPanel extends JPanel {
                 paintBento(g, w, h);
                 return;
             }
+            if (theme.glass()) {
+                for (int i = 0; i < count(); i++) paintGlass(g, i, w / count(), h);
+                return;
+            }
             surface(g, 0, 0, w, h);
             for (int i = 0; i < count(); i++) {
                 switch (theme) {
@@ -113,6 +121,38 @@ final class DesktopBatteryPanel extends JPanel {
         } finally {
             g.dispose();
         }
+    }
+
+    private void paintGlass(Graphics2D g, int i, float cell, float height) {
+        float mid = cell * (i + .5f), cy = (height - 22) * .5f;
+        float diameter = Math.min(76, Math.min(height - 34, cell - 18));
+        if (diameter < 8) return;
+        float x = mid - diameter / 2, y = cy - diameter / 2;
+        float stroke = Math.min(5.2f, diameter * .07f);
+        g.setStroke(new BasicStroke(stroke, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.setColor(theme.night() ? new Color(0x334F70) : new Color(0xC8D9EF));
+        g.draw(new Ellipse2D.Float(x, y, diameter, diameter));
+        Color green = new Color(theme.night() ? 0x47E6B2 : 0x008064);
+        if (known(i) && levels[i] > 0) {
+            Color color = charging(i) ? green : levels[i] <= 20 ? theme.danger : theme.accent;
+            g.setColor(color);
+            g.draw(new Arc2D.Float(x, y, diameter, diameter, 90, -360 * fraction(i), Arc2D.OPEN));
+        }
+        if (charging(i)) {
+            float bx = mid + diameter * .42f, by = y - 1;
+            Path2D bolt = new Path2D.Float();
+            bolt.moveTo(bx + 6, by);
+            bolt.lineTo(bx, by + 8);
+            bolt.lineTo(bx + 7, by + 8);
+            bolt.lineTo(bx + 1, by + 15);
+            g.setStroke(new BasicStroke(2.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.setColor(green);
+            g.draw(bolt);
+        }
+        DesktopUi.drawText(g, known(i) ? percent(i) : "—", NUMBER.deriveFont(19f),
+                known(i) ? theme.text : theme.muted, x + 4, y, diameter - 8, diameter, 0);
+        DesktopUi.drawText(g, strings.batteryLabel(single, i, false), LABEL.deriveFont(13f),
+                theme.muted, i * cell + 2, height - 22, cell - 4, 22, 0);
     }
 
     private void paintBento(Graphics2D g, float width, float height) {

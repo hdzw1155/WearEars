@@ -63,6 +63,8 @@ public class SpatialLabActivity extends AuditionActivity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private int uiStyle;
     private AppScrollView scrollView;
+    private GlassBackdropView glassBackdrop;
+    private boolean resumed;
     private ArcIndicatorView indicator;
     private SpatialLabDialView dialView;
     private TextView azimuthLabel;
@@ -119,7 +121,9 @@ public class SpatialLabActivity extends AuditionActivity {
             finish();
             return;
         }
-        uiStyle = AppPrefs.uiStyle(this);
+        uiStyle = NeoStyle.current(this);
+        if (AppPrefs.uiStyle(this) == StyleChoice.GLASS && !DeviceForm.isHud(this,AppPrefs.hostFormOverride(this)))
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         setContentView(R.layout.activity_spatial_lab);
         applyPhoneWindowChrome();
 
@@ -249,6 +253,9 @@ public class SpatialLabActivity extends AuditionActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (isFinishing()) return;
+        resumed = true;
+        syncBackdrop(hasWindowFocus());
         if (scrollView != null) scrollView.setActive(true);
         if (indicator != null && DeviceForm.isWatch(this)) indicator.setActive(true);
         if (tracker != null) {
@@ -261,11 +268,28 @@ public class SpatialLabActivity extends AuditionActivity {
 
     @Override
     protected void onPause() {
+        resumed = false;
+        syncBackdrop(false);
         super.onPause();
         if (scrollView != null) scrollView.setActive(false);
         if (indicator != null && DeviceForm.isWatch(this)) indicator.setActive(false);
         stopPlayback(true);
         if (tracker != null) tracker.pause();
+    }
+
+    // Keep the last refracted scene during playback, including the fade and a pending restart.
+    private void syncBackdrop(boolean focused) {
+        if (glassBackdrop != null) glassBackdrop.active(resumed && focused && playback == null);
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        syncBackdrop(focused);
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (glassBackdrop != null) glassBackdrop.trimMemory(level);
     }
 
     @Override
@@ -394,6 +418,7 @@ public class SpatialLabActivity extends AuditionActivity {
             return;
         }
         playback = new PlaybackSession();
+        syncBackdrop(false);
         nextFile = null;
         playback.worker.start();
         refreshPlayButton();
@@ -633,6 +658,7 @@ public class SpatialLabActivity extends AuditionActivity {
         } else if (!isDestroyed()) {
             refreshPlayButton();
         }
+        if (resumed && !isFinishing()) syncBackdrop(hasWindowFocus());
     }
 
     /**
@@ -693,7 +719,18 @@ public class SpatialLabActivity extends AuditionActivity {
 
     private void applyUnifiedStyle() {
         View root = findViewById(R.id.spatial_lab_root);
-        if (root != null) {
+        GlassWidgets glass = StyleChoice.glass(uiStyle) ? new GlassWidgets(this,uiStyle) : null;
+        if (glass != null) {
+            View column = findViewById(R.id.spatial_lab_content);
+            glass.insets(column);
+            glassBackdrop = GlassBackdropView.installSecondary((ViewGroup) root, column, glass);
+            GlassSurface.bind(dialView, uiStyle, GlassSurface.LENS);
+            if (NeoStyle.dive(this, uiStyle)) {
+                GlassSurface.bind(azimuthLabel, uiStyle, GlassSurface.BUTTON);
+                azimuthLabel.setFocusable(false);
+                azimuthLabel.setPadding(glass.dp(12), glass.dp(4), glass.dp(12), glass.dp(4));
+            }
+        } else if (root != null) {
             root.setBackgroundColor(NeoStyle.pageBg(uiStyle));
         }
         int textPrimary = NeoStyle.textPrimary(uiStyle);
@@ -703,22 +740,35 @@ public class SpatialLabActivity extends AuditionActivity {
 
         TextView title = (TextView) findViewById(R.id.spatial_lab_title);
         if (title != null) title.setTextColor(textPrimary);
+        if (glass != null) {
+            GlassSettings.heading(this,title,glass);
+            glass.action(playBtn);
+            glass.action(findViewById(R.id.spatial_track));
+            for (int id : SCENE_IDS) {
+                TextView option = findViewById(id);
+                if (glass.stack) glass.stack((android.widget.LinearLayout)option.getParent());
+                glass.action(option);
+            }
+        }
         TextView sub = (TextView) findViewById(R.id.spatial_lab_sub);
         if (sub != null) sub.setTextColor(textDim);
         if (azimuthLabel != null) azimuthLabel.setTextColor(textPrimary);
         if (volBanner != null) {
-            volBanner.setBackgroundResource(NeoStyle.warnBannerBg(uiStyle));
+            if (glass != null) GlassSurface.bind(volBanner,uiStyle,GlassSurface.WARNING);
+            else volBanner.setBackgroundResource(NeoStyle.warnBannerBg(uiStyle));
             volBanner.setTextColor(NeoStyle.warnTextColor(uiStyle));
         }
         if (dialView != null) {
             dialView.applyUiStyle(uiStyle);
         }
         View sceneCard = findViewById(R.id.spatial_scene_card);
-        if (sceneCard != null) sceneCard.setBackgroundResource(cardBg);
+        if (glass != null) GlassSurface.bind(sceneCard,uiStyle,GlassSurface.GROUP);
+        else if (sceneCard != null) sceneCard.setBackgroundResource(cardBg);
         TextView sceneLabel = (TextView) findViewById(R.id.spatial_scene_header);
         if (sceneLabel != null) sceneLabel.setTextColor(textFaint);
         View calCard = findViewById(R.id.spatial_calibration_card);
-        if (calCard != null) calCard.setBackgroundResource(cardBg);
+        if (glass != null) GlassSurface.bind(calCard,uiStyle,GlassSurface.GROUP);
+        else if (calCard != null) calCard.setBackgroundResource(cardBg);
         if (headWidthLabel != null) headWidthLabel.setTextColor(textDim);
         if (pinnaLabel != null) pinnaLabel.setTextColor(textDim);
         int[] steppers = {
@@ -728,6 +778,7 @@ public class SpatialLabActivity extends AuditionActivity {
         for (int id : steppers) {
             TextView tv = (TextView) findViewById(id);
             if (tv != null) {
+                if (glass != null) glass.action(tv);
                 NeoStyle.styleChip(tv, uiStyle, false);
                 tv.setTextColor(textPrimary);
             }
@@ -738,7 +789,10 @@ public class SpatialLabActivity extends AuditionActivity {
         boolean active = isPlaybackRequested();
         if (playBtn != null) {
             playBtn.setText(active ? R.string.spatial_lab_stop : R.string.spatial_lab_play);
-            if (active) {
+            if (StyleChoice.glass(uiStyle)) {
+                GlassSurface.bind(playBtn,uiStyle,active ? GlassSurface.BUTTON : GlassSurface.PRIMARY);
+                playBtn.setTextColor(active ? NeoStyle.textPrimary(uiStyle) : NeoStyle.ctaTextColor(uiStyle));
+            } else if (active) {
                 playBtn.setBackgroundResource(NeoStyle.pillDrawable(uiStyle));
                 playBtn.setTextColor(NeoStyle.textPrimary(uiStyle));
             } else {
@@ -799,7 +853,7 @@ public class SpatialLabActivity extends AuditionActivity {
         }
         final int baseTop = content.getPaddingTop();
         final int baseBot = content.getPaddingBottom();
-        final int phoneSide = Math.round(24.0f * getResources().getDisplayMetrics().density);
+        final int phoneSide = Math.round((StyleChoice.glass(uiStyle) ? 16f : 24f) * getResources().getDisplayMetrics().density);
         final int maxColPx = DeviceForm.isPhone(this) ? DeviceForm.phoneColumnWidthPx(this) : 0;
         final int[] lastInsets = new int[4];
         final Runnable syncPadding = new Runnable() {

@@ -28,6 +28,11 @@ public class SnapChipRow extends HorizontalScrollView {
     private int fadeWidth;
     private boolean applying;          // 磁吸动画进行中, 别自己再触发
     private int currentIndex = -1;
+    private boolean glass;
+
+    void useGlass() {
+        glass = true;
+    }
     private boolean pendingCenter;     // 布局还没量好时, 等 onLayout 再补一次居中
     private android.animation.ValueAnimator scrollAnim;
 
@@ -99,6 +104,7 @@ public class SnapChipRow extends HorizontalScrollView {
     @Override
     protected void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
+        if (glass) return;
         // 注意: HorizontalScrollView 的 dispatchDraw 画布已按 scrollX 平移过,
         // 要画"钉在视口上"的渐变, 坐标必须自己加回 getScrollX().
         int h = getHeight();
@@ -166,7 +172,9 @@ public class SnapChipRow extends HorizontalScrollView {
         cancelPendingWork();
         currentIndex = index;
         pendingCenter = true;
-        applyScales(animate);
+        // Keep Glass chip hit areas unscaled and center selections without a background animator.
+        if (glass) animate = false;
+        else applyScales(animate);
         // 等一帧让 chip 量好尺寸再吸附(首次进入时刚 inflate, 宽度还是 0)
         postDelayed(selectTask, animate ? 60L : 0L);
     }
@@ -242,6 +250,7 @@ public class SnapChipRow extends HorizontalScrollView {
         }
         // 先掐掉可能还在跑的惯性滑行, 否则它和吸附动画会互相拉扯
         super.fling(0);
+        if (glass) { scrollTo(target,0); return; }
         applying = true;
         final android.animation.ValueAnimator anim = android.animation.ValueAnimator.ofFloat(0f, 1f);
         scrollAnim = anim;

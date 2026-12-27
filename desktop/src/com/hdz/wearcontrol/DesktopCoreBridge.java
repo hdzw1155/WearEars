@@ -1,10 +1,5 @@
 package com.hdz.wearcontrol;
 
-import com.hdz.wearcontrol.huawei.HuaweiSppClient;
-import com.hdz.wearcontrol.oppo.OppoOpoClient;
-import com.hdz.wearcontrol.vivo.VivoGaiaClient;
-import com.hdz.wearcontrol.xiaomi.XiaomiMmaClient;
-
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
@@ -84,46 +79,16 @@ public final class DesktopCoreBridge {
             delegate.send(data, flushed);
         }
 
+        public void drainBeforeClose() { delegate.drainBeforeClose(); }
+
         @Override
         public void close() {
             delegate.close();
         }
     }
 
-    public static final class BrandModuleEntry {
-        public final String key;
-        public final String displayName;
-        public final DriverModule module;
-
-        public BrandModuleEntry(String key, String displayName, DriverModule module) {
-            this.key = key;
-            this.displayName = displayName;
-            this.module = module;
-        }
-    }
-
-    /** Assembles the desktop brand modules directly from drivers/. */
-    public static BrandModuleEntry[] allBrandModules() {
-        return new BrandModuleEntry[] {
-                new BrandModuleEntry("vivo", "vivo / iQOO", new VivoGaiaClient.Module()),
-                new BrandModuleEntry("huawei", "华为 / 荣耀 (Huawei)", new HuaweiSppClient.Module()),
-                new BrandModuleEntry("xiaomi", "小米 / Redmi (Xiaomi)", new XiaomiMmaClient.Module()),
-                new BrandModuleEntry("oppo", "OPPO / 一加 / realme", new OppoOpoClient.Module()),
-                new BrandModuleEntry("edifier", "漫步者 (Edifier)", new EdifierClient.Module()),
-                new BrandModuleEntry("rose", "弱水时砂 (Rose Technics)", new RoseLinkClient.Module()),
-                new BrandModuleEntry("nicehck", "原道 (NiceHCK)", new NiceHckClient.Module()),
-                new BrandModuleEntry("sony", "索尼 (Sony)", new SonyClient.Module()),
-                new BrandModuleEntry("technics", "松下 (Technics)", new TechnicsClient.Module()),
-                new BrandModuleEntry("samsung", "三星 (Galaxy Buds)", new SamsungBudsClient.Module()),
-                new BrandModuleEntry("bose", "Bose", new BoseClient.Module()),
-                new BrandModuleEntry("soundcore", "声阔 (Soundcore)", new SoundcoreClient.Module()),
-                new BrandModuleEntry("soundpeats", "SoundPEATS", new SoundPeatsClient.Module()),
-                new BrandModuleEntry("qcy", "QCY", new QcyClient.Module()),
-                new BrandModuleEntry("earfun", "EarFun", new EarFunClient.Module()),
-                new BrandModuleEntry("jbl", "JBL", new JblClient.Module()),
-                new BrandModuleEntry("nothing", "Nothing / CMF", new NothingClient.Module()),
-                new BrandModuleEntry("tozo", "TOZO", new TozoClient.Module())
-        };
+    public static DriverProfile[] allBrandModules() {
+        return InstalledDrivers.PROFILES.clone();
     }
 
     // ---- WireDriver package-private / protected lifecycle hooks ----

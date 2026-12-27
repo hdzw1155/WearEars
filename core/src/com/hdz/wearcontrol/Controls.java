@@ -68,6 +68,10 @@ public interface Controls {
     /** This protocol pushes a full snapshot on connect and has no independent status-read command. */
     default boolean refreshByReconnecting() { return false; }
 
+    /** Positive only for drivers with an independent, read-only wear query. This is a
+     * foreground refresh hint, never evidence of support or permission to ring. */
+    default int wearQueryIntervalMs() { return 0; }
+
     void queryNoise();
 
     /** 切换降噪三态; 不支持的模式由实现自行 onError 提示 */

@@ -1,7 +1,6 @@
 package com.hdz.wearcontrol;
 
 import java.util.Arrays;
-import java.util.Locale;
 
 /** Model layouts measured from Soundcore status records. Offsets refer to the payload. */
 final class SoundcoreProtocol {
@@ -69,7 +68,7 @@ final class SoundcoreProtocol {
 
     static Model model(String name) {
         if (name == null) return null;
-        String n = name.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        String n = ModelName.words(name);
         if (n.startsWith("anker ")) n = n.substring(6);
         if (!n.startsWith("soundcore ")) return null;
         String product = n.substring(10);

@@ -44,8 +44,20 @@ final class DesktopUi {
     final DesktopTheme theme;
     final DesktopStrings strings;
 
+    final boolean solid, still;
+
+    DesktopUi(DesktopPrefs prefs) {
+        this(DesktopTheme.forKey(prefs.uiStyle()), prefs.language(), prefs.glassNight(), prefs.glassSolid(), prefs.glassStill());
+    }
+
     DesktopUi(DesktopTheme theme, String language) {
-        this.theme = theme;
+        this(theme, language, theme.night(), false, false);
+    }
+
+    private DesktopUi(DesktopTheme base, String language, boolean night, boolean solid, boolean still) {
+        theme = base.glass() && night ? DesktopTheme.GLASS_NIGHT : base;
+        this.solid = base.glass() && solid;
+        this.still = base.glass() && still;
         strings = new DesktopStrings(language);
     }
 
@@ -76,7 +88,7 @@ final class DesktopUi {
     }
 
     Stack card(String title) {
-        Stack panel = new Stack(theme, 8, 14);
+        Stack panel = new Stack(theme, 8, theme.glass() ? 16 : 14, solid);
         if (!title.isEmpty()) {
             Note heading = new Note(title, theme.text);
             heading.setFont(DesktopTheme.font(Font.BOLD, 14));
@@ -90,7 +102,7 @@ final class DesktopUi {
     }
 
     Page page() {
-        Page page = new Page();
+        Page page = new Page(theme, solid);
         page.setBackground(theme.page);
         return page;
     }
@@ -126,7 +138,7 @@ final class DesktopUi {
     }
 
     Button button(String text, boolean primary, Runnable action) {
-        Button button = new Button(text, theme);
+        Button button = new Button(text, theme, solid);
         button.setSelected(primary);
         button.addActionListener(e -> action.run());
         return button;
@@ -207,7 +219,7 @@ final class DesktopUi {
             }
 
             @Override protected JButton createArrowButton() {
-                Button arrow = new Button("", theme);
+                Button arrow = new Button("", theme, solid);
                 arrow.setIcon(DesktopIcons.DOWN.icon(13, arrow::ink));
                 arrow.setPreferredSize(new Dimension(29, 29));
                 arrow.setFocusable(false);
@@ -246,6 +258,7 @@ final class DesktopUi {
     }
 
     Stack deviceHeading() {
+        if (theme.glass()) return new Stack(null, 2, 0);
         Stack heading = new Stack(null, 2, 0) {
             @Override public int heightFor(int width) { return Math.max(50, super.heightFor(width)); }
 
@@ -420,15 +433,18 @@ final class DesktopUi {
         private final DesktopTheme theme;
         private boolean danger;
 
-        Button(String text, DesktopTheme theme) {
+        private final boolean solid;
+        Button(String text, DesktopTheme theme, boolean solid) {
             super(text);
+            this.solid = solid;
             this.theme = theme;
             setFont(DesktopTheme.font(Font.BOLD, 12));
             setContentAreaFilled(false);
             setBorderPainted(false);
             setFocusPainted(false);
             setRolloverEnabled(true);
-            setBorder(BorderFactory.createEmptyBorder(7, 12, 7, 12));
+            setBorder(theme.glass() ? BorderFactory.createEmptyBorder(9, 15, 9, 15)
+                    : BorderFactory.createEmptyBorder(7, 12, 7, 12));
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             getModel().addChangeListener(e -> setForeground(ink()));
             setForeground(ink());
@@ -453,11 +469,16 @@ final class DesktopUi {
                     fill = DesktopTheme.mix(fill, ink(), getModel().isPressed() ? .19f : .10f);
                 }
                 Shape shape = rounded(.5f, .5f, getWidth() - 1f, getHeight() - 1f,
-                        theme == DesktopTheme.SUPREME ? 2 : 14);
-                g.setColor(fill);
-                g.fill(shape);
-                g.setColor(isFocusOwner() ? theme.accent : theme.border);
-                g.draw(shape);
+                        theme.glass() ? getHeight() / 2f : theme == DesktopTheme.SUPREME ? 2 : 14);
+                if (theme.glass()) {
+                    DesktopGlass.button(g, theme, solid, shape, fill, isEnabled() && isSelected(),
+                            getModel().isPressed(), isFocusOwner());
+                } else {
+                    g.setColor(fill);
+                    g.fill(shape);
+                    g.setColor(isFocusOwner() ? theme.accent : theme.border);
+                    g.draw(shape);
+                }
                 if (isFocusOwner() && isSelected()) {
                     g.setColor(theme.onPill);
                     g.draw(rounded(2.5f, 2.5f, getWidth() - 5f, getHeight() - 5f, 10));
@@ -503,7 +524,10 @@ final class DesktopUi {
         private final DesktopTheme cardTheme;
         private final int gap;
 
-        Stack(DesktopTheme theme, int gap, int padding) {
+        private final boolean solid;
+        Stack(DesktopTheme theme, int gap, int padding) { this(theme, gap, padding, false); }
+        Stack(DesktopTheme theme, int gap, int padding, boolean solid) {
+            this.solid = solid;
             this.cardTheme = theme;
             this.gap = gap;
             setOpaque(false);
@@ -514,6 +538,10 @@ final class DesktopUi {
         @Override protected void paintComponent(Graphics graphics) {
             super.paintComponent(graphics);
             if (cardTheme == null) return;
+            if (cardTheme.glass()) {
+                DesktopGlass.panel(graphics, cardTheme, solid, getWidth(), getHeight());
+                return;
+            }
             Graphics2D g = graphics(graphics);
             Shape shape = rounded(.5f, .5f, getWidth() - 1f, getHeight() - 1f, cardTheme.radius);
             g.setColor(cardTheme.card);
@@ -540,9 +568,17 @@ final class DesktopUi {
     }
 
     static final class Page extends Stack implements Scrollable {
-        Page() {
+        private final DesktopTheme theme;
+        private final boolean solid;
+        Page(DesktopTheme theme, boolean solid) {
             super(null, 11, 14);
+            this.theme = theme;
+            this.solid = solid;
             setOpaque(true);
+        }
+        @Override protected void paintComponent(Graphics graphics) {
+            super.paintComponent(graphics);
+            if (theme.glass() && !solid) DesktopGlass.backdrop(graphics, theme, getWidth(), getHeight());
         }
         @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
         @Override public int getScrollableUnitIncrement(Rectangle r, int axis, int direction) { return 21; }
@@ -550,7 +586,9 @@ final class DesktopUi {
             return Math.max(21, r.height - 35);
         }
         @Override public boolean getScrollableTracksViewportWidth() { return true; }
-        @Override public boolean getScrollableTracksViewportHeight() { return false; }
+        @Override public boolean getScrollableTracksViewportHeight() {
+            return theme.glass() && getParent() instanceof JViewport && getPreferredSize().height < getParent().getHeight();
+        }
     }
 
     private static final class ResponsiveLayout implements LayoutManager {

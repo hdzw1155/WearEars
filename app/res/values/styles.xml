@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="@android:style/Theme.DeviceDefault">
+        <item name="neoHeader">@layout/header_neo</item>
+        <item name="neoText">#FFFFFF</item>
+        <item name="neoAccent">#87BDFF</item>
         <item name="android:windowBackground">#101418</item>
         <item name="android:colorBackground">#101418</item>
     </style>
@@ -66,5 +69,59 @@
         <item name="neoChipWarn">@drawable/bg_chip_warn</item>
         <item name="neoSwitchThumb">@color/switch_thumb</item>
         <item name="neoSwitchTrack">@color/neo_track_liquid</item>
+    </style>
+
+    <style name="Theme.Glass.Day" parent="Theme.Neo.Classic">
+        <item name="neoHeader">@layout/header_glass</item>
+        <item name="android:windowBackground">#E6F4FC</item>
+        <item name="android:colorBackground">#E6F4FC</item>
+        <item name="android:colorAccent">#005AAB</item>
+        <item name="neoBg">#E6F4FC</item>
+        <item name="neoText">#0B1324</item>
+        <item name="neoTextDim">#31415A</item>
+        <item name="neoTextFaint">#475E76</item>
+        <item name="neoAccent">#005AAB</item>
+        <item name="neoWarn">#84400A</item>
+        <item name="neoCtaText">#005AAB</item>
+        <item name="neoCard">@android:color/transparent</item>
+        <item name="neoHero">@android:color/transparent</item>
+        <item name="neoPill">@android:color/transparent</item>
+        <item name="neoIconBtn">@android:color/transparent</item>
+        <item name="neoCta">@android:color/transparent</item>
+        <item name="neoChipWarn">@android:color/transparent</item>
+    </style>
+
+    <style name="Theme.Glass.Night" parent="Theme.Neo.Classic">
+        <item name="neoHeader">@layout/header_glass</item>
+        <item name="android:windowBackground">#020812</item>
+        <item name="android:colorBackground">#020812</item>
+        <item name="android:colorAccent">#9EEBFF</item>
+        <item name="neoBg">#020812</item>
+        <item name="neoText">#F5F8FF</item>
+        <item name="neoTextDim">#D1E5F5</item>
+        <item name="neoTextFaint">#B3CDDF</item>
+        <item name="neoAccent">#9EEBFF</item>
+        <item name="neoWarn">#FFD39A</item>
+        <item name="neoCtaText">#9EEBFF</item>
+        <item name="neoCard">@android:color/transparent</item>
+        <item name="neoHero">@android:color/transparent</item>
+        <item name="neoPill">@android:color/transparent</item>
+        <item name="neoIconBtn">@android:color/transparent</item>
+        <item name="neoCta">@android:color/transparent</item>
+        <item name="neoChipWarn">@android:color/transparent</item>
+    </style>
+    <style name="GlassAction">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">center</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">?attr/neoText</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:drawablePadding">4dp</item>
+        <item name="android:drawableTint">?attr/neoAccent</item>
+        <item name="android:paddingHorizontal">12dp</item>
+        <item name="android:paddingVertical">8dp</item>
+        <item name="android:minHeight">48dp</item>
     </style>
 </resources>

@@ -85,11 +85,11 @@ def main():
                                                   "TwsClient", "AudioConnections", "StandardBatteryRead",
                                                   "FastPairBatteryRead", "LocalEqualizer", "BlePeerLookup",
                                                   "WireSession", "AndroidSockets", "AuditionActivity",
-                                                  "DeviceSelector", "DriverRegistry")),
-                                         ("core", ("GattPump", "Consent", "TileCommand", "StyleChoice", "FastPairBattery",
+                                                  "DeviceSelector", "DriverRegistry", "WatchPhoneBattery", "WidgetBroadcast")),
+                                         ("core", ("GattPump", "PeerBatteryPacket", "Consent", "TileCommand", "StyleChoice", "GlassOptions", "FastPairBattery",
                                                    "Controls", "SoundPreset", "LocalEqCurve",
                                                    "FeatureId", "OptionItem", "FeatureDescriptor",
-                                                   "FeatureTransactions", "WireDriver", "DriverModule", "RfcommLink",
+                                                   "FeatureTransactions", "FindBudsGuard", "DeviceState", "WireDriver", "DriverModule", "DriverProfile", "RfcommLink",
                                                    "ProtocolWriter", "Selection")))
                    for name in names]
         sources.extend((ROOT / "drivers/qcy/src").rglob("*.java"))
@@ -108,18 +108,37 @@ def main():
               [production, ANDROID])
         cp = os.pathsep.join(map(str, (fixtures, production, ANDROID)))
         run(JDK / "java", "-ea", "-cp", cp, PACKAGE + ".PlatformChecks")
+        run(JDK / "java", "-ea", "-cp", cp, PACKAGE + ".LifecycleChecks")
         run(JDK / "java", "-ea", "-cp", cp, PACKAGE + ".StandardRefreshChecks")
         run(JDK / "java", "-ea", "-cp", cp, PACKAGE + ".StandardBatteryChecks")
         run(JDK / "java", "-ea", "-cp", cp, PACKAGE + ".LocalEqualizerPlatformChecks")
         run(JDK / "java", "-ea", "-cp", cp, PACKAGE + ".AuditionActivityChecks")
         run(JDK / "java", "-ea", "-cp", cp, PACKAGE + ".ConnectionOwnerChecks")
+        # Run the hub against SDK signatures, then substitute only the radio and Android services.
+        wear = temp / "wear"
+        wear.mkdir()
+        javac(temp, wear, [owner / "ControlHub.java", owner / "SessionReports.java",
+                           ROOT / "core/src" / package_path / "Transactions.java",
+                           ROOT / "core/src" / package_path / "PeerBatteryPacket.java",
+                           ROOT / "core/src" / package_path / "LocalMeshProtocol.java",
+                           *(ROOT / "drivers/vivo/src").rglob("*.java"), ROOT / "tests/wear/HubFixtures.java"],
+              [production, ANDROID, fixtures])
+        javac(temp, wear, [ROOT / "tests/wear/WearStatusChecks.java", ROOT / "tests/wear/WidgetLinkChecks.java"], [fixtures, production, ANDROID])
+        wear_cp = os.pathsep.join(map(str, (wear, fixtures, production, ANDROID)))
+        run(JDK / "java", "-ea", "-cp", wear_cp, PACKAGE + ".WearStatusChecks")
+        run(JDK / "java", "-ea", "-cp", wear_cp, PACKAGE + ".WidgetLinkChecks")
         # Owner tests simulate WireSession. This suite runs the actual session and QCY driver.
         ble_tests = temp / "ble"
         ble_tests.mkdir()
-        javac(temp, ble_tests, sorted((ROOT / "tests/ble").glob("*.java")), [production, fixtures, ANDROID])
+        javac(temp, ble_tests, [owner / "WatchBatteryReader.java", ROOT / "tests/ble/WatchBatteryFixtures.java",
+                                ROOT / "core/src" / package_path / "PeerBatteryPacket.java"],
+              [production, ANDROID, fixtures])
+        ble_cases = sorted(f for f in (ROOT / "tests/ble").glob("*.java") if f.name != "WatchBatteryFixtures.java")
+        javac(temp, ble_tests, ble_cases, [production, fixtures, ANDROID])
         ble_cp = os.pathsep.join(map(str, (ble_tests, production, fixtures, ANDROID)))
         run(JDK / "java", "-ea", "-cp", ble_cp, PACKAGE + ".BlePeerChecks")
         run(JDK / "java", "-ea", "-cp", ble_cp, PACKAGE + ".DeviceSelectorChecks")
+        run(JDK / "java", "-ea", "-cp", ble_cp, PACKAGE + ".WatchBatteryChecks")
 
 
 if __name__ == "__main__":

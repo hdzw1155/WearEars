@@ -26,7 +26,9 @@ final class LabHeadTracker implements SensorEventListener {
     private long lastEventNs;
 
     LabHeadTracker(Context context, Runnable changed) {
-        manager = context.getSystemService(SensorManager.class);
+        // Dynamic sensor enumeration lazily installs a framework receiver for the
+        // manager's lifetime. Only the actual pose listener belongs to this screen.
+        manager = context.getApplicationContext().getSystemService(SensorManager.class);
         this.changed = changed;
     }
 

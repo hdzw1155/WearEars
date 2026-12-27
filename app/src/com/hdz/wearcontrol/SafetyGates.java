@@ -124,7 +124,7 @@ final class SafetyGates {
                                   final FeatureDescriptor spec, final MainPanel.Actions actions) {
         if (activity == null || state == null || !state.connected || actions == null) return;
         final long session = state.session;
-        if (!validSession(activity, state, session)) return;
+        if (!validSession(activity, state, session) || !FindBudsGuard.isSupported(spec)) return;
 
         // Layer 1: Hard-block if any earbud is currently in-ear.
         if (state.wearStatus == DeviceState.WEAR_BOTH || state.isAnyBudInEar()) {
@@ -209,7 +209,8 @@ final class SafetyGates {
                 .setPositiveButton(R.string.find_buds_confirm_ok, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface dialog, int which) {
                         if (!validSession(activity, state, session)) return;
-                        if (state.isAnyBudInEar() || state.isTargetInEar(target)) {
+                        FeatureDescriptor live = state.featureSpec(FeatureId.FIND_MY_BUDS);
+                        if (!state.parked && !FindBudsGuard.canStartConfirmed(live, target, state.wearStatus)) {
                             Toast.makeText(activity, R.string.find_buds_blocked_wear, Toast.LENGTH_LONG).show();
                             return;
                         }
@@ -239,17 +240,18 @@ final class SafetyGates {
         if (activity.isFinishing() || activity.isDestroyed()) return;
         if (h.ringing != null && h.ringing.isShowing()) return;
 
+        final long session = state.session;
         final AlertDialog dialog = new AlertDialog.Builder(activity, NeoStyle.dialogTheme(activity))
                 .setTitle(R.string.find_buds_ringing_title)
                 .setMessage(R.string.find_buds_ringing_msg)
                 .setPositiveButton(R.string.find_buds_stop, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
-                        if (actions != null) actions.stopFindBuds();
+                        if (actions != null && h.ringing == d && validSession(activity, state, session)) actions.stopFindBuds();
                     }
                 })
                 .setOnCancelListener(new DialogInterface.OnCancelListener() {
                     @Override public void onCancel(DialogInterface d) {
-                        if (actions != null) actions.stopFindBuds();
+                        if (actions != null && h.ringing == d && validSession(activity, state, session)) actions.stopFindBuds();
                     }
                 })
                 .create();

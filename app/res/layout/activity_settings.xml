@@ -35,60 +35,10 @@
             android:textStyle="bold" />
 
         <LinearLayout
+            android:id="@+id/style_mode_card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
-            android:background="@drawable/bg_set_card"
-            android:orientation="vertical"
-            android:padding="14dp">
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:letterSpacing="0.08"
-                android:text="@string/settings_theme"
-                android:textColor="@color/text_faint"
-                android:textSize="10sp" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/theme_night"
-                    android:layout_width="0dp"
-                    android:layout_height="34dp"
-                    android:layout_marginEnd="8dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_set_choice"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:maxLines="1"
-                    android:text="@string/settings_theme_night"
-                    android:textColor="@color/text_dim"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/theme_day"
-                    android:layout_width="0dp"
-                    android:layout_height="34dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_set_choice"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:maxLines="1"
-                    android:text="@string/settings_theme_day"
-                    android:textColor="@color/text_dim"
-                    android:textSize="12sp" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
             android:background="@drawable/bg_set_card"
             android:orientation="vertical"
             android:padding="14dp">
@@ -102,15 +52,71 @@
                 android:textSize="10sp" />
 
             <LinearLayout
+                android:id="@+id/style_mode_row"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/style_mode_classic"
+                    android:layout_width="0dp"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_set_choice"
+                    android:clickable="true"
+                    android:ellipsize="end"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="@string/settings_style_traditional"
+                    android:textColor="@color/text_dim"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/style_mode_glass"
+                    android:layout_width="0dp"
+                    android:layout_height="38dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_set_choice"
+                    android:clickable="true"
+                    android:ellipsize="end"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="@string/settings_style_glass"
+                    android:textColor="@color/text_dim"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/traditional_options"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_set_card"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:letterSpacing="0.08"
+                android:text="@string/settings_traditional_style"
+                android:textColor="@color/text_faint"
+                android:textSize="10sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
                 android:orientation="vertical">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
                     android:orientation="horizontal">
                     <TextView
                         android:id="@+id/style_supreme"
@@ -145,7 +151,7 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="6dp"
                     android:orientation="horizontal">
                     <TextView
                         android:id="@+id/style_neo_classic"
@@ -178,6 +184,120 @@
                         android:textSize="11sp" />
                 </LinearLayout>
             </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/settings_palette"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:letterSpacing="0.08"
+                    android:text="@string/settings_theme"
+                    android:textColor="@color/text_faint"
+                    android:textSize="10sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/theme_night"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_set_choice"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="@string/settings_theme_night"
+                        android:textColor="@color/text_dim"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/theme_day"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_set_choice"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="@string/settings_theme_day"
+                        android:textColor="@color/text_dim"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/glass_options"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="12dp" android:orientation="vertical"
+            android:padding="14dp" android:visibility="gone">
+            <TextView
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/glass_appearance" android:textSize="15sp" />
+            <LinearLayout
+                android:id="@+id/glass_palette"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="6dp" android:orientation="horizontal">
+                <TextView android:id="@+id/glass_auto" style="@style/GlassAction"
+                    android:text="@string/glass_auto" />
+                <TextView android:id="@+id/glass_day" style="@style/GlassAction"
+                    android:layout_marginStart="6dp" android:text="@string/glass_day" />
+            </LinearLayout>
+            <LinearLayout
+                android:id="@+id/glass_depth"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="6dp" android:orientation="horizontal">
+                <TextView android:id="@+id/glass_night" style="@style/GlassAction"
+                    android:text="@string/glass_night" />
+                <TextView android:id="@+id/glass_dive" style="@style/GlassAction"
+                    android:layout_marginStart="6dp" android:text="@string/glass_dive" />
+            </LinearLayout>
+            <TextView
+                android:id="@+id/glass_auto_hint"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/glass_settings_auto" android:textSize="13sp"
+                android:layout_marginTop="8dp" />
+            <LinearLayout
+                android:id="@+id/glass_materials"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="12dp" android:orientation="vertical">
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="@string/glass_material" android:textSize="15sp" />
+                <LinearLayout
+                    android:id="@+id/glass_material_top"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp" android:orientation="horizontal">
+                    <TextView android:id="@+id/glass_polar" style="@style/GlassAction"
+                        android:text="@string/glass_polar" />
+                    <TextView android:id="@+id/glass_wave" style="@style/GlassAction"
+                        android:layout_marginStart="6dp" android:text="@string/glass_wave" />
+                </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/glass_material_bottom"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp" android:orientation="horizontal">
+                    <TextView android:id="@+id/glass_azure" style="@style/GlassAction"
+                        android:text="@string/glass_azure" />
+                    <TextView android:id="@+id/glass_lens" style="@style/GlassAction"
+                        android:layout_marginStart="6dp" android:text="@string/glass_lens" />
+                </LinearLayout>
+            </LinearLayout>
+            <Switch android:id="@+id/glass_opaque"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:minHeight="48dp" android:text="@string/glass_opaque" />
+            <Switch android:id="@+id/glass_still"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:minHeight="48dp" android:text="@string/glass_still" />
         </LinearLayout>
 
         <LinearLayout
@@ -273,6 +393,12 @@
                         android:textSize="11sp" />
                 </LinearLayout>
             </LinearLayout>
+            <TextView
+                android:id="@+id/tile_glass"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:minHeight="48dp"
+                android:padding="6dp" android:gravity="center"
+                android:text="@string/settings_style_glass" android:textSize="13sp" />
             <TextView
                 android:id="@+id/tile_follow"
                 android:layout_width="match_parent"
@@ -488,6 +614,57 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/connection_card_settings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_set_card"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:visibility="gone">
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/card_title"
+                android:textColor="@color/text_dim"
+                android:textSize="14sp" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:text="@string/card_hint"
+                android:textColor="@color/text_faint"
+                android:textSize="12sp" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+                <TextView
+                    android:id="@+id/card_preview"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="8dp"
+                    android:minHeight="44dp"
+                    android:gravity="center"
+                    android:background="@drawable/bg_set_choice"
+                    android:text="@string/card_preview"
+                    android:textSize="13sp" />
+                <TextView
+                    android:id="@+id/card_enable"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:minHeight="44dp"
+                    android:gravity="center"
+                    android:background="@drawable/bg_set_choice"
+                    android:text="@string/card_enable"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/host_form_card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -685,6 +862,50 @@
             android:text="@string/settings_hint"
             android:textColor="@color/text_faint"
             android:textSize="10sp" />
+
+        <LinearLayout
+            android:id="@+id/easter_egg_card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_set_card"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:letterSpacing="0.08"
+                android:text="@string/easter_egg_title"
+                android:textColor="@color/text_faint"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/easter_egg_summary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="2"
+                android:textColor="@color/text_dim"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/easter_egg_entry"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_set_choice"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minHeight="34dp"
+                android:padding="6dp"
+                android:text="@string/easter_egg_entry"
+                android:textColor="@color/text_dim"
+                android:textSize="11sp" />
+        </LinearLayout>
 
         <Space
             android:layout_width="match_parent"

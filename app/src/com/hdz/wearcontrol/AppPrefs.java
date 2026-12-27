@@ -22,17 +22,18 @@ final class AppPrefs {
     static final int STYLE_NEO_NEW = 4;
     static final int STYLE_NEO_CLASSIC = 5;
     static final int STYLE_NEO_LIQUID = 6;
-    static final int STYLE_MAX = 6;
+    static final int STYLE_GLASS = StyleChoice.GLASS;
 
     static final int STYLE_FOLLOW = -1;
 
     /** 新系列映射回对应的旧家族 0..2 */
     static int family(int style) {
-        return style >= STYLE_NEO_NEW ? style - STYLE_NEO_NEW : style;
+        if (StyleChoice.glass(style)) return STYLE_GLASS;
+        return style >= STYLE_NEO_NEW && style <= STYLE_NEO_LIQUID ? style - STYLE_NEO_NEW : style;
     }
 
     static boolean isNeo(int style) {
-        return style >= STYLE_NEO_NEW && style <= STYLE_MAX;
+        return (style >= STYLE_NEO_NEW && style <= STYLE_NEO_LIQUID) || StyleChoice.glass(style);
     }
 
     static final int SCROLL_COLOR_DYNAMIC = 0;
@@ -103,11 +104,21 @@ final class AppPrefs {
     }
 
     static int uiStyle(Context ctx) {
-        return StyleChoice.resolve(prefs(ctx).getInt(KEY_UI_STYLE, StyleChoice.MINIMAL));
+        return StyleChoice.resolve(prefs(ctx).getInt(KEY_UI_STYLE, STYLE_GLASS));
     }
 
     static void setUiStyle(Context ctx, int style) {
-        prefs(ctx).edit().putInt(KEY_UI_STYLE, StyleChoice.resolve(style)).apply();
+        int choice = StyleChoice.resolve(style), current = uiStyle(ctx);
+        if (current == choice) return;
+        SharedPreferences.Editor editor = prefs(ctx).edit().putInt(KEY_UI_STYLE, choice);
+        if (choice == STYLE_GLASS) editor.putInt("ui_before_glass", current);
+        editor.apply();
+    }
+
+    static void toggleGlass(Context ctx, boolean enabled) {
+        if (enabled == (uiStyle(ctx) == STYLE_GLASS)) return;
+        int before = StyleChoice.resolve(prefs(ctx).getInt("ui_before_glass", StyleChoice.MINIMAL));
+        setUiStyle(ctx, enabled ? STYLE_GLASS : before == STYLE_GLASS ? StyleChoice.MINIMAL : before);
     }
 
     /** 返回 "zh" 或 "en"; 默认跟随系统, 系统不是中文时用英文。 */
@@ -141,14 +152,66 @@ final class AppPrefs {
     static String snapshotAddress(Context ctx) { return prefs(ctx).getString("tile_address", ""); }
     static void setDeviceAddress(Context ctx, String address) { prefs(ctx).edit().putString("device_address", address).apply(); }
 
-    /** 音量条是否显示(统一偏好, 默认关) */
+    /** 音量条是否显示(传统风格默认关；液态玻璃默认开启，用户手动切换后以偏好为准) */
     static boolean showVolume(Context ctx) {
         return prefs(ctx).getBoolean(KEY_SHOW_VOLUME, false);
+    }
+
+    static boolean showVolumeForStyle(Context ctx, int style) {
+        SharedPreferences p = prefs(ctx);
+        if (p.contains(KEY_SHOW_VOLUME)) return p.getBoolean(KEY_SHOW_VOLUME, false);
+        return StyleChoice.glass(style);
     }
 
     static void setShowVolume(Context ctx, boolean show) {
         prefs(ctx).edit().putBoolean(KEY_SHOW_VOLUME, show).apply();
     }
+
+    static final int GLASS_AUTO = GlassOptions.AUTO, GLASS_DAY = GlassOptions.DAY,
+            GLASS_NIGHT = GlassOptions.NIGHT, GLASS_DIVE = GlassOptions.DIVE;
+    static final int GLASS_MAT_POLAR = GlassOptions.POLAR, GLASS_MAT_WAVE = GlassOptions.WAVE,
+            GLASS_MAT_AZURE = GlassOptions.AZURE, GLASS_MAT_LENS = GlassOptions.LENS;
+
+    private static int glassInt(Context ctx, String key, int fallback) {
+        try {
+            return prefs(ctx).getInt(key, fallback);
+        } catch (ClassCastException malformed) {
+            Log.w("AppPrefs", "Invalid preference type for " + key, malformed);
+            return fallback;
+        }
+    }
+
+    static int glassAppearance(Context ctx) {
+        return GlassOptions.appearance(glassInt(ctx, "glass_appearance", GLASS_AUTO), true);
+    }
+
+    static void setGlassAppearance(Context ctx, int mode) {
+        prefs(ctx).edit().putInt("glass_appearance", GlassOptions.appearance(mode, true)).apply();
+    }
+
+    static int glassMaterial(Context ctx) {
+        return GlassOptions.material(glassInt(ctx, "glass_material", GLASS_MAT_LENS));
+    }
+
+    static void setGlassMaterial(Context ctx, int material) {
+        prefs(ctx).edit().putInt("glass_material", GlassOptions.material(material)).apply();
+    }
+
+    private static boolean glassFlag(Context ctx, String key) {
+        try {
+            return prefs(ctx).getBoolean(key, false);
+        } catch (ClassCastException malformed) {
+            Log.w("AppPrefs", "Invalid preference type for " + key, malformed);
+            return false;
+        }
+    }
+
+    static boolean glassOpaque(Context ctx) { return glassFlag(ctx, "glass_opaque"); }
+    static void setGlassOpaque(Context ctx, boolean on) { prefs(ctx).edit().putBoolean("glass_opaque", on).apply(); }
+    static boolean glassStill(Context ctx) { return glassFlag(ctx, "glass_still"); }
+    static void setGlassStill(Context ctx, boolean on) { prefs(ctx).edit().putBoolean("glass_still", on).apply(); }
+    static boolean glassOverexpose(Context ctx) { return glassFlag(ctx, "egg_overexpose"); }
+    static void setGlassOverexpose(Context ctx, boolean on) { prefs(ctx).edit().putBoolean("egg_overexpose", on).apply(); }
 
     static boolean settingsDayMode(Context ctx) {
         return prefs(ctx).getBoolean(KEY_SETTINGS_DAY, false);
@@ -206,6 +269,14 @@ final class AppPrefs {
 
     static void setSpatialPinnaNotchHz(Context ctx, int hz) {
         prefs(ctx).edit().putInt(KEY_SPATIAL_PINNA_NOTCH_HZ, clampInt(hz, 7500, 9000)).apply();
+    }
+
+    static boolean connectionCard(Context ctx) {
+        return prefs(ctx).getBoolean("connection_card", false);
+    }
+
+    static void setConnectionCard(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean("connection_card", enabled).apply();
     }
 
     static boolean phoneBurstMode(Context ctx) {

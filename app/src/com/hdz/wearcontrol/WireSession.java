@@ -156,6 +156,7 @@ final class WireSession implements TwsClient, WireDriver.Port {
     public boolean isConnected() { return active() && driver.isConnected(); }
     public int caps() { return driver.caps(); }
     public boolean refreshByReconnecting() { return driver.refreshByReconnecting(); }
+    public int wearQueryIntervalMs() { return driver.wearQueryIntervalMs(); }
     public int potentialCaps() { return driver.potentialCaps(); }
     public int verifLevel() { return driver.verifLevel(); }
     public String brandName() { return driver.brandName(); }

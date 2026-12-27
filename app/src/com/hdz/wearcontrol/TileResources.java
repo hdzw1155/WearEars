@@ -10,8 +10,8 @@ import androidx.wear.tiles.ResourceBuilders;
  * <p>图片按电量、充电标志、语言和画法缓存；布局资源版本由 TileRenderSpec 还原。
  * 改画法时递增 ART_REV，避免误用旧位图。
  *
- * <p>单电池设备(标准协议兜底/单电池头戴)没有仪表盘位图, 走 {@link #buildSingle},
- * 资源表里只放模式图标。
+ * <p>单电池设备(标准协议兜底/单电池头戴)走 {@link #buildSingle},
+ * 至上与玻璃保留整张表盘，其余样式只放模式图标。
  */
 final class TileResources {
 
@@ -23,7 +23,7 @@ final class TileResources {
     static final String ID_IC_ANC = "ic_anc";
 
     /** 画法版本: 视觉规格一变就 bump(旧值 a1.0 对应三个独立圆环的旧磁贴) */
-    static final String ART_REV = "a6.0";
+    static final String ART_REV = "a7.1";
 
     private static volatile byte[] cachePng;
     private static volatile String cacheVersion;
@@ -32,54 +32,52 @@ final class TileResources {
     }
 
     static int styleOf(Context ctx) {
-        return AppPrefs.tileStyle(ctx);
+        return NeoStyle.resolve(ctx, AppPrefs.tileStyle(ctx));
     }
 
-    /**
-     * 资源版本号: 只有"会被画进 PNG 的东西"才配进版本号。
-     * 档位/名字/时间都只影响布局, 不该让系统丢掉位图缓存; 充电标志会画闪电, 必须带上。
-     */
     static String version(TileSnapshot s, int style) {
-        String v = ART_REV + "-s" + style + "-" + s.batteryVersion();
-        if (s.chargeFlags != TileSnapshot.UNKNOWN) {
-            v = v + "_c" + s.chargeFlags;
-        }
-        if (AppPrefs.family(style) == AppPrefs.STYLE_SUPREME) {
-            v = v + "_m" + s.mode + "_p" + s.pendingMode + "_caps" + s.caps + "_link" + s.connection;
-        }
-        return v;
+        return version(s, style, GlassOptions.LENS);
     }
 
+    static String version(TileSnapshot s, int style, int material) {
+        return TileArtwork.cacheKey(ART_REV, s, style, material);
+    }
 
-    static synchronized ResourceBuilders.Resources build(Context ctx, TileSnapshot s, int style, String requestedVersion) {
-        String ver = version(s, style) + "_" + ctx.getResources().getConfiguration().locale.getLanguage();
+    static ResourceBuilders.Resources build(Context ctx, TileSnapshot s, int style, String requestedVersion) {
+        TileArtwork art = StyleChoice.glass(style) ? TileArtwork.parse(requestedVersion) : null;
+        return build(ctx, s, style, requestedVersion, art == null ? GlassOptions.LENS : art.material);
+    }
+
+    static synchronized ResourceBuilders.Resources build(Context ctx, TileSnapshot s, int style,
+                                                        String requestedVersion, int material) {
+        String ver = version(s, style, material) + "_" + ctx.getResources().getConfiguration().locale.getLanguage();
         byte[] png = cachePng;
         if (png == null || !ver.equals(cacheVersion)) {
-            png = pngFor(ctx, s, style);
+            png = pngFor(ctx, s, style, material);
             cachePng = png;
             cacheVersion = ver;
         }
-        boolean supreme = AppPrefs.family(style) == AppPrefs.STYLE_SUPREME;
-        int imgW = supreme ? SuprematistTilePainter.SIZE : 444;
-        int imgH = supreme ? SuprematistTilePainter.SIZE : 228;
+        boolean square = style == StyleChoice.SUPREME || StyleChoice.glass(style);
+        int imgW = square ? SuprematistTilePainter.SIZE : 444;
+        int imgH = square ? SuprematistTilePainter.SIZE : 228;
         ResourceBuilders.Resources.Builder res = new ResourceBuilders.Resources.Builder()
                 .setVersion(requestedVersion)
-                .addIdToImageMapping(ID_DIAL, inline(supreme && s.pendingMode >= 0
-                        ? pngFor(ctx, s.withoutPending(), style) : png, imgW, imgH))
+                .addIdToImageMapping(ID_DIAL, inline(square && s.pendingMode >= 0
+                        ? pngFor(ctx, s.withoutPending(), style, material) : png, imgW, imgH))
                 .addIdToImageMapping(ID_IC_OFF, androidImage(R.drawable.ic_off))
                 .addIdToImageMapping(ID_IC_TRANS, androidImage(R.drawable.ic_trans))
                 .addIdToImageMapping(ID_IC_ANC, androidImage(R.drawable.ic_anc));
-        if (supreme && s.pendingMode >= 0) {
+        if (square && s.pendingMode >= 0) {
             res.addIdToImageMapping(ID_DIAL_PENDING, inline(png, imgW, imgH));
         }
         return res.build();
     }
 
     /**
-     * 单电池设备的资源表: 至上磁贴画一条总电量, 其余样式放模式图标。
+     * 单电池设备的资源表: 至上和玻璃磁贴绘制总电量, 其余样式放模式图标。
      */
     static ResourceBuilders.Resources buildSingle(Context ctx, TileSnapshot s, int style, String requestedVersion) {
-        if (AppPrefs.family(style) == AppPrefs.STYLE_SUPREME) {
+        if (style == StyleChoice.SUPREME || StyleChoice.glass(style)) {
             return build(ctx, s, style, requestedVersion);
         }
         ResourceBuilders.Resources.Builder res = new ResourceBuilders.Resources.Builder()
@@ -101,6 +99,11 @@ final class TileResources {
     }
 
     static byte[] pngFor(Context ctx, TileSnapshot s, int style) {
+        return pngFor(ctx, s, style, StyleChoice.glass(style) ? AppPrefs.glassMaterial(ctx) : GlassOptions.LENS);
+    }
+
+    static byte[] pngFor(Context ctx, TileSnapshot s, int style, int material) {
+        if (StyleChoice.glass(style)) return GlassTilePainter.png(ctx, s, style, material);
         return style == StyleChoice.SUPREME ? SuprematistTilePainter.png(ctx, s) : NeoTilePainter.png(ctx, s, style);
     }
 

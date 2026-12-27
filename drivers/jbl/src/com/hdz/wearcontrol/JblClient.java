@@ -1,7 +1,6 @@
 package com.hdz.wearcontrol;
 
 import java.util.ArrayList;
-import java.util.Locale;
 import java.util.UUID;
 
 /** JBL Tour Pro 3 listening controls observed on its vendor RFCOMM service. */
@@ -186,7 +185,7 @@ final class JblClient extends WireDriver {
     @Override public String brandName() { return "JBL"; }
     public static final class Module implements DriverModule {
         @Override public boolean matches(String name) {
-            return name != null && "jbltourpro3".equals(name.toLowerCase(Locale.ROOT).replaceAll("[\\s_-]+", ""));
+            return name != null && "jbltourpro3".equals(ModelName.compact(name));
         }
         @Override public WireDriver create() { return new JblClient(); }
     }

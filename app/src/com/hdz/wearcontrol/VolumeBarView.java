@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.View;
@@ -30,6 +31,7 @@ public class VolumeBarView extends View {
     public interface OnLevelChangeListener {
         void onLevelChanged(int level, int max);
         default void onLockChanged() { }
+        default void onDragSettled() { }
         default void onLockedIncrease() { }
         default void onHighGuardConfirmNeeded() { onLockedIncrease(); }
     }
@@ -79,19 +81,39 @@ public class VolumeBarView extends View {
     private float shownLevel;
     private ValueAnimator animator;
     private OnLevelChangeListener listener;
-    private boolean dragging;
+    private boolean dragging, settling, readOnReturn, panelActive, screenOn = true;
+    private int lockDescription;
+    private final int touchSlop;
+    private final Runnable reconcile = () -> {
+        settling = false;
+        readOnReturn = true;
+        refreshIfInterrupted();
+    };
     private VolumeGuard guard = new VolumeGuard();
     private float downX, downY;
     private boolean holding, unlockedThisTouch, unlockedOnDown, lockPressed, hintSent;
     /** 新系列状态: 画法、按下回弹、锁钮弹跳、液面晃动 */
-    private boolean neo;
+    private boolean neo, still;
     private NeoVolumeArt neoArt;
+    private GlassBackdropView soundwave;
+
+    void bindSoundwave(GlassBackdropView backdrop) {
+        soundwave = backdrop;
+    }
     private float press, pressTarget, lockScale = 1f, wavePhase = 0.6f, waveEnergy;
     private ValueAnimator pressAnim, lockAnim, waveAnim;
+    private long autoLockAt;
     private final Runnable autoLockTask = new Runnable() {
         @Override public void run() {
+            long remaining = autoLockAt - SystemClock.uptimeMillis();
+            if (remaining > 0 && guard.isUnlocked() && interactive()) {
+                postDelayed(this,remaining);
+                return;
+            }
+            autoLockAt = 0;
             if (!guard.isUnlocked()) return;
             guard.lock();
+            if (dragging && shownLevel > level) showLevel(level);
             updateLockDescription();
             if (listener != null) listener.onLockChanged();
             popLock();
@@ -114,21 +136,86 @@ public class VolumeBarView extends View {
 
     void setVolumeGuard(VolumeGuard guard) { this.guard = guard; updateLockDescription(); }
     private void scheduleAutoLock() {
-        removeCallbacks(autoLockTask);
-        if (guard.isUnlocked()) postDelayed(autoLockTask, AUTO_LOCK_MS);
+        if (!guard.isUnlocked() || !interactive()) return;
+        // Keep one pending message. Moving the deadline doesn't scan the main queue.
+        if (autoLockAt == 0) postDelayed(autoLockTask,AUTO_LOCK_MS);
+        autoLockAt = SystemClock.uptimeMillis() + AUTO_LOCK_MS;
+    }
+    private void cancelAutoLock() {
+        if (autoLockAt != 0) removeCallbacks(autoLockTask);
+        autoLockAt = 0;
     }
     private void updateLockDescription() {
-        setContentDescription(getContext().getString(guard.isUnlocked()
-                ? R.string.sup_vol_unlocked_hint : R.string.volume_locked));
+        int id = guard.isUnlocked() ? R.string.sup_vol_unlocked_hint : R.string.volume_locked;
+        if (id == lockDescription) return;
+        lockDescription = id;
+        setContentDescription(getContext().getString(id));
     }
     private void resetTouchState() {
+        boolean wasDragging = dragging;
         holding = dragging = unlockedThisTouch = false;
+        if (wasDragging) {
+            if (shownLevel != level) animateTo(level,90L);
+            if (interactive()) {
+                // A fresh stream read after the broadcast burst resolves rejected/coalesced writes.
+                settling = true;
+                removeCallbacks(reconcile);
+                postDelayed(reconcile,90L);
+            }
+        }
         animatePress(0f);
         updateLockDescription();
         removeCallbacks(unlock);
         if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
         invalidate();
     }
+    private boolean interactive() {
+        return panelActive && screenOn && isAttachedToWindow() && hasWindowFocus()
+                && getWindowVisibility() == VISIBLE && isShown();
+    }
+
+    private void refreshIfInterrupted() {
+        if (readOnReturn && interactive() && listener != null) {
+            readOnReturn = false;
+            listener.onDragSettled();
+        }
+    }
+
+    void setPanelActive(boolean active) {
+        panelActive = active;
+        if (!active) stopInteraction();
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        screenOn = GlassBackdropView.isScreenOn(this);
+        refreshIfInterrupted();
+    }
+
+    @Override public void onVisibilityAggregated(boolean visible) {
+        super.onVisibilityAggregated(visible);
+        if (!visible) stopInteraction();
+        else refreshIfInterrupted();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (!focused) stopInteraction();
+        else refreshIfInterrupted();
+    }
+
+    @Override public void onScreenStateChanged(int state) {
+        super.onScreenStateChanged(state);
+        screenOn = state == SCREEN_STATE_ON;
+        if (!screenOn) stopInteraction();
+        else refreshIfInterrupted();
+    }
+
+    void stopInteraction() {
+        guard.lock();
+        cancelInteraction();
+    }
+
     private void cancelAnimations() {
         if (animator != null) {
             animator.cancel();
@@ -149,10 +236,13 @@ public class VolumeBarView extends View {
         press = pressTarget = waveEnergy = 0f;
         lockScale = 1f;
     }
-    void cancelInteraction() {
-        holding = dragging = unlockedThisTouch = false;
+    private void cancelInteraction() {
+        if (ownsPosition()) readOnReturn = true;
+        holding = dragging = unlockedThisTouch = settling = false;
+        removeCallbacks(reconcile);
+        showLevel(level);
         removeCallbacks(unlock);
-        removeCallbacks(autoLockTask);
+        cancelAutoLock();
         cancelAnimations();
         updateLockDescription();
         if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
@@ -165,6 +255,7 @@ public class VolumeBarView extends View {
 
     public VolumeBarView(Context context, AttributeSet attrs) {
         super(context, attrs);
+        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         float density = getResources().getDisplayMetrics().density;
         trackHeight = 6f * density;
         knobRadius = 5f * density;
@@ -190,6 +281,8 @@ public class VolumeBarView extends View {
             return;
         }
         style = uiStyle;
+        still = StyleChoice.glass(style) && !NeoStyle.motion(getContext(),style);
+        if (neo && StyleChoice.glass(style)) prepareGlass();
         invalidate();
     }
 
@@ -222,42 +315,69 @@ public class VolumeBarView extends View {
         listener = l;
     }
 
-    /** 系统音量变化时由 Activity 调用: 外部改变直接跳过去, 不做动画 */
-    public void setLevel(int level, int max) {
+    private void showLevel(float next) {
+        shownLevel = next;
+        if (soundwave != null) soundwave.volume(next / max);
+        invalidate();
+    }
+
+    boolean ownsPosition() { return dragging || settling; }
+
+    /** A synchronous safety limit always outranks the pointer and delayed broadcasts. */
+    void limitDrag(int safe) {
+        if (!dragging) return;
+        level = Math.max(0,Math.min(max,safe));
+        if (shownLevel > level) showLevel(level);
+        if (!guard.isUnlocked()) cancelAutoLock();
         updateLockDescription();
-        this.max = Math.max(1, max);
-        int clamped = Math.max(0, Math.min(this.max, level));
-        boolean same = this.level == clamped && Math.abs(shownLevel - clamped) < 0.01f;
-        this.level = clamped;
-        if (same) {
-            invalidate();
+    }
+
+    public void setLevel(int current, int maximum) {
+        updateLockDescription();
+        int nextMax = Math.max(1, maximum);
+        boolean rangeChanged = nextMax != max;
+        if (ownsPosition()) {
+            if (!rangeChanged) return;
+            // A route change invalidates the gesture's integer scale and its unlock.
+            stopInteraction();
+        }
+        readOnReturn = false;
+        max = nextMax;
+        int clamped = Math.max(0,Math.min(max,current));
+        if (!rangeChanged && level == clamped) {
+            if (animator != null && animator.isRunning() || shownLevel == clamped) return;
+        }
+        level = clamped;
+        if (rangeChanged) {
+            if (animator != null) animator.cancel();
+            showLevel(level);
             return;
         }
         kickWave();
-        animateTo(clamped);
+        animateTo(level,180L);
     }
 
     public int getLevel() {
         return level;
     }
 
-    private void animateTo(float target) {
-        if (animator != null) {
-            animator.cancel();
+    private void animateTo(float target, long duration) {
+        if (animator != null) animator.cancel();
+        if (still || !interactive() || !ValueAnimator.areAnimatorsEnabled() || target == shownLevel) {
+            showLevel(target);
+            return;
         }
-        final float start = shownLevel;
-        final float delta = target - shownLevel;
-        animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(180L);
-        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-            @Override
-            public void onAnimationUpdate(ValueAnimator animation) {
-                shownLevel = start + delta * animation.getAnimatedFraction();
-                invalidate();
-            }
-        });
+        if (animator == null) {
+            animator = ValueAnimator.ofFloat(0f,1f);
+            animator.addUpdateListener(a -> showLevel(animationStart
+                    + (level - animationStart) * a.getAnimatedFraction()));
+        }
+        animationStart = shownLevel;
+        animator.setDuration(duration);
         animator.start();
     }
+
+    private float animationStart;
 
     @Override
     protected void onDraw(Canvas canvas) {
@@ -430,6 +550,7 @@ public class VolumeBarView extends View {
     public boolean onTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
+            if (!interactive()) return false;
             downX = e.getX(); downY = e.getY();
             removeCallbacks(unlock);
             holding = true;
@@ -456,7 +577,7 @@ public class VolumeBarView extends View {
         }
         if (holding) {
             float dx = e.getX() - downX, dy = e.getY() - downY;
-            if (Math.hypot(dx, dy) <= ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
+            if (Math.hypot(dx, dy) <= touchSlop) {
                 if (released) {
                     if (!lockPressed) changeLevel(e.getX());
                     else if (e.getX() >= lockZoneLeft()) performClick();
@@ -471,11 +592,12 @@ public class VolumeBarView extends View {
             removeCallbacks(unlock);
             holding = false;
             dragging = true;
-            if (animator != null) { animator.cancel(); animator = null; }
+            settling = false;
+            removeCallbacks(reconcile);
+            if (animator != null) animator.cancel();
             animatePress(1f);
             if (!released && getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
         }
-        if (guard.isUnlocked()) scheduleAutoLock();
         changeLevel(e.getX());
         if (released) resetTouchState();
         return true;
@@ -484,7 +606,13 @@ public class VolumeBarView extends View {
     private void changeLevel(float x) {
         float a = travelStart(), b = travelEnd();
         float fraction = b > a ? (x - a) / (b - a) : 0f;
-        int target = Math.round(Math.max(0f, Math.min(1f, fraction)) * max);
+        float pointer = GlassMotion.pointer(fraction,max);
+        int target = Math.round(pointer);
+        boolean unlocked = guard.isUnlocked();
+        if (dragging) {
+            float next = GlassMotion.shown(pointer,unlocked ? level : Math.min(level,target),unlocked);
+            if (next != shownLevel) showLevel(next);
+        }
         if (!guard.isUnlocked() && target > level) {
             if (!hintSent && listener != null) {
                 if (guard.needsHighConfirmation()) {
@@ -498,12 +626,16 @@ public class VolumeBarView extends View {
         }
         if (target == level) return;
         level = target;
-        shownLevel = target;
+        if (!dragging) {
+            settling = false;
+            removeCallbacks(reconcile);
+            if (animator != null) animator.cancel();
+            showLevel(target);
+        }
         kickWave();
-        invalidate();
         if (listener != null) listener.onLevelChanged(level, max);
         if (guard.isUnlocked()) scheduleAutoLock();
-        else removeCallbacks(autoLockTask);
+        else cancelAutoLock();
     }
 
     // ---------------- 新系列: 几何与 Q 弹动效 ----------------
@@ -513,7 +645,18 @@ public class VolumeBarView extends View {
         if (neo == on) return;
         neo = on;
         if (on && neoArt == null) neoArt = new NeoVolumeArt();
+        if (on && StyleChoice.glass(style)) prepareGlass();
         invalidate();
+    }
+
+    private void prepareGlass() {
+        neoArt.glass(this, style, dp(1));
+        neoArt.layoutGlass(getWidth(), getHeight(), neoTrackRight(), dp(1));
+    }
+
+    @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+        super.onSizeChanged(w, h, oldW, oldH);
+        if (neo && StyleChoice.glass(style)) neoArt.layoutGlass(w, h, neoTrackRight(), dp(1));
     }
 
     private float dp(float v) {
@@ -528,6 +671,7 @@ public class VolumeBarView extends View {
     /** 填充终点(圆钮中心)可到达的最左/最右位置, 画和触控共用 */
     private float travelStart() {
         if (!neo) return knobRadius;
+        if (StyleChoice.glass(style)) return Math.min(dp(15),neoTrackRight()/2);
         if (style == STYLE_CLASSIC) return getHeight() / 2f;
         if (style == STYLE_LIQUID) return dp(0.5f);
         return dp(11f);
@@ -536,6 +680,7 @@ public class VolumeBarView extends View {
     private float travelEnd() {
         if (!neo) return getWidth() - knobRadius;
         float right = neoTrackRight();
+        if (StyleChoice.glass(style)) return right - travelStart();
         if (style == STYLE_CLASSIC) return right - getHeight() / 2f;
         if (style == STYLE_LIQUID) return right - dp(0.5f);
         return right - dp(11f);
@@ -547,7 +692,7 @@ public class VolumeBarView extends View {
 
     /** 按下/松开圆钮: 带回弹的放大缩小 */
     private void animatePress(final float target) {
-        if (!neo || pressTarget == target) return;
+        if (!neo || still || !interactive() || pressTarget == target) return;
         pressTarget = target;
         if (pressAnim != null) pressAnim.cancel();
         final float start = press;
@@ -564,7 +709,7 @@ public class VolumeBarView extends View {
 
     /** 锁钮切换时轻轻一弹 */
     private void popLock() {
-        if (!neo) return;
+        if (!neo || still || !interactive()) return;
         if (lockAnim != null) lockAnim.cancel();
         lockAnim = ValueAnimator.ofFloat(0f, 1f);
         lockAnim.setDuration(420L);
@@ -581,7 +726,7 @@ public class VolumeBarView extends View {
 
     /** 新液位: 音量变化时液面晃一会儿再静止, 不常驻动画 */
     private void kickWave() {
-        if (!neo || style != STYLE_LIQUID) return;
+        if (!neo || style != STYLE_LIQUID || !interactive()) return;
         if (waveAnim != null) waveAnim.cancel();
         final float startPhase = wavePhase;
         waveAnim = ValueAnimator.ofFloat(0f, 1f);
@@ -605,10 +750,11 @@ public class VolumeBarView extends View {
 
     /** 明确的确认入口：点锁或无障碍点击解锁，下一次拖动才可增大。 */
     @Override public boolean performClick() {
+        if (!interactive()) return false;
         super.performClick();
         if (guard.isUnlocked()) {
             guard.lock();
-            removeCallbacks(autoLockTask);
+            cancelAutoLock();
         } else {
             guard.unlock();
             scheduleAutoLock();
@@ -623,8 +769,7 @@ public class VolumeBarView extends View {
 
     @Override
     protected void onDetachedFromWindow() {
-        guard.lock();
-        cancelInteraction();
+        stopInteraction();
         super.onDetachedFromWindow();
     }
 }

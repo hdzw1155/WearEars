@@ -29,6 +29,10 @@ public final class DesktopPrefs {
     private static final String KEY_FW_ALLOWLIST = "fw_allowlist";
     private static final String KEY_MESH_PIN = "mesh_pin";
     private static final String KEY_UI_STYLE = "ui_style";
+    private static final String KEY_PRE_GLASS = "ui_before_glass";
+    private static final String KEY_GLASS_NIGHT = "glass_night";
+    private static final String KEY_GLASS_SOLID = "glass_solid";
+    private static final String KEY_GLASS_STILL = "glass_still";
     private static final String KEY_LANGUAGE = "language";
     private static final String KEY_AUTO_CONNECT = "auto_connect";
     private static final String KEY_START_MINIMIZED = "start_minimized";
@@ -134,9 +138,26 @@ public final class DesktopPrefs {
         return DesktopTheme.forKey(props.getProperty(KEY_UI_STYLE)).key;
     }
 
-    public void setUiStyle(String style) {
-        set(KEY_UI_STYLE, DesktopTheme.forKey(style).key);
+    public synchronized void setUiStyle(String style) {
+        DesktopTheme old = DesktopTheme.forKey(uiStyle());
+        DesktopTheme next = DesktopTheme.forKey(style);
+        if (next.glass() && !old.glass()) props.setProperty(KEY_PRE_GLASS, old.key);
+        if (next.night()) props.setProperty(KEY_GLASS_NIGHT, "true");
+        set(KEY_UI_STYLE, next.glass() ? DesktopTheme.GLASS.key : next.key);
     }
+
+    void setGlass(boolean enabled) {
+        if (enabled == DesktopTheme.forKey(uiStyle()).glass()) return;
+        DesktopTheme previous = DesktopTheme.forKey(props.getProperty(KEY_PRE_GLASS));
+        setUiStyle(enabled ? DesktopTheme.GLASS.key : previous.glass() ? DesktopTheme.MINIMAL.key : previous.key);
+    }
+
+    boolean glassNight() { return flag(KEY_GLASS_NIGHT, false); }
+    boolean glassSolid() { return flag(KEY_GLASS_SOLID, false); }
+    boolean glassStill() { return flag(KEY_GLASS_STILL, false); }
+    void setGlassNight(boolean enabled) { set(KEY_GLASS_NIGHT, Boolean.toString(enabled)); }
+    void setGlassSolid(boolean enabled) { set(KEY_GLASS_SOLID, Boolean.toString(enabled)); }
+    void setGlassStill(boolean enabled) { set(KEY_GLASS_STILL, Boolean.toString(enabled)); }
 
     public String language() {
         return "en".equals(props.getProperty(KEY_LANGUAGE)) ? "en" : "zh";

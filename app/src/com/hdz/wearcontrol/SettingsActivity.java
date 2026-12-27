@@ -30,18 +30,30 @@ import java.util.List;
 public class SettingsActivity extends Activity {
     private static final int REQUEST_BLUETOOTH = 1;
     private static final String DEVICE_LABEL = "device_label";
+    private static final int[] STYLES = {
+            StyleChoice.SUPREME, StyleChoice.MINIMAL, StyleChoice.CLASSIC, StyleChoice.LIQUID};
     private static final int[] UI_IDS = {
             R.id.style_supreme,
             R.id.style_neo_new, R.id.style_neo_classic, R.id.style_neo_liquid};
     private static final int[] TILE_IDS = {
             R.id.tile_supreme,
             R.id.tile_neo_new, R.id.tile_neo_classic, R.id.tile_neo_liquid};
+    private static final int[] MATERIAL_IDS = {
+            R.id.glass_polar, R.id.glass_wave, R.id.glass_azure, R.id.glass_lens};
     private AppScrollView scroll;
     private ArcIndicatorView indicator;
     private AlertDialog deviceDialog;
+    private GlassBackdropView glassBackdrop;
+    private boolean awaitingOverlay, resumed;
+    private int appliedGlass = -1;
+
+    static Intent chooseIntent(Context ctx) {
+        return intent(ctx).putExtra("open_device_choice", true);
+    }
 
     @Override protected void onDestroy() {
         if (deviceDialog != null) deviceDialog.dismiss();
+        ConnectionPopup.closePreview(this);
         super.onDestroy();
     }
 
@@ -56,6 +68,9 @@ public class SettingsActivity extends Activity {
             finish();
             return;
         }
+        setTitle(R.string.settings_title);
+        if (AppPrefs.uiStyle(this) == StyleChoice.GLASS && !DeviceForm.isHud(this,AppPrefs.hostFormOverride(this)))
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         setContentView(R.layout.activity_settings);
         applyPhoneWindowChrome();
         scroll = (AppScrollView) findViewById(R.id.settings_scroll);
@@ -66,9 +81,45 @@ public class SettingsActivity extends Activity {
             indicator.attachTo(scroll);
         }
         for (int style = 0; style < UI_IDS.length; style++) {
-            bindStyle(UI_IDS[style], style + StyleChoice.SUPREME, false);
-            bindStyle(TILE_IDS[style], style + StyleChoice.SUPREME, true);
+            bindStyle(UI_IDS[style], STYLES[style], false);
+            bindStyle(TILE_IDS[style], STYLES[style], true);
         }
+        bindStyle(R.id.tile_glass, StyleChoice.GLASS, true);
+        findViewById(R.id.style_mode_classic).setOnClickListener(view -> {
+            if (AppPrefs.uiStyle(this) != StyleChoice.GLASS) return;
+            AppPrefs.toggleGlass(this, false);
+            TileStore.push(this);
+            recreate();
+        });
+        findViewById(R.id.style_mode_glass).setOnClickListener(view -> {
+            if (AppPrefs.uiStyle(this) == StyleChoice.GLASS) return;
+            AppPrefs.toggleGlass(this, true);
+            TileStore.push(this);
+            recreate();
+        });
+        bindGlassMode(R.id.glass_auto, AppPrefs.GLASS_AUTO);
+        bindGlassMode(R.id.glass_day, AppPrefs.GLASS_DAY);
+        bindGlassMode(R.id.glass_night, AppPrefs.GLASS_NIGHT);
+        bindGlassMode(R.id.glass_dive, AppPrefs.GLASS_DIVE);
+        for (int i = 0; i < MATERIAL_IDS.length; i++) {
+            final int material = i;
+            findViewById(MATERIAL_IDS[i]).setOnClickListener(v -> {
+                if (material == AppPrefs.glassMaterial(this)) return;
+                AppPrefs.setGlassMaterial(this, material);
+                TileStore.push(this);
+                PhoneWidgetStore.changed(this);
+                recreate();
+            });
+        }
+        findViewById(R.id.glass_opaque).setOnClickListener(view -> {
+            AppPrefs.setGlassOpaque(this, ((android.widget.Switch)view).isChecked());
+            TileStore.push(this);
+            recreate();
+        });
+        findViewById(R.id.glass_still).setOnClickListener(view -> {
+            AppPrefs.setGlassStill(this, ((android.widget.Switch)view).isChecked());
+            recreate();
+        });
         bindStyle(R.id.tile_follow, AppPrefs.STYLE_FOLLOW, true);
         bindLanguage(R.id.lang_zh, AppPrefs.LANG_ZH);
         bindLanguage(R.id.lang_en, AppPrefs.LANG_EN);
@@ -81,6 +132,9 @@ public class SettingsActivity extends Activity {
             @Override public void onClick(View view) { chooseDevice(); }
         });
         bindPhoneConnMode(R.id.conn_mode_burst, true);
+        awaitingOverlay = savedInstanceState != null && savedInstanceState.getBoolean("overlay");
+        findViewById(R.id.card_preview).setOnClickListener(v -> ConnectionPopup.preview(this));
+        findViewById(R.id.card_enable).setOnClickListener(v -> toggleConnectionCard());
         findViewById(R.id.settings_eq).setOnClickListener(v ->
                 startActivity(new Intent(this, LocalEqActivity.class)));
         findViewById(R.id.settings_lab).setOnClickListener(v -> startActivity(SpatialLabActivity.intent(this)));
@@ -91,7 +145,8 @@ public class SettingsActivity extends Activity {
         bindHostForm(R.id.form_hud, HostFormLogic.FORM_HUD);
         findViewById(R.id.volume_choice).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View view) {
-                AppPrefs.setShowVolume(SettingsActivity.this, !AppPrefs.showVolume(SettingsActivity.this));
+                boolean cur = AppPrefs.showVolumeForStyle(SettingsActivity.this, NeoStyle.current(SettingsActivity.this));
+                AppPrefs.setShowVolume(SettingsActivity.this, !cur);
                 refreshChoices();
             }
         });
@@ -103,8 +158,19 @@ public class SettingsActivity extends Activity {
                 }
             });
         }
+        View eggEntry = findViewById(R.id.easter_egg_entry);
+        if (eggEntry != null) {
+            eggEntry.setOnClickListener(v -> EasterEggs.open(this, () -> {
+                appliedGlass = -1;
+                refreshChoices();
+                if (glassBackdrop != null) glassBackdrop.active(true);
+            }));
+        }
         refreshChoices();
         applyPhoneInsets();
+        if (savedInstanceState == null && getIntent().getBooleanExtra("open_device_choice", false)) {
+            scroll.post(() -> { if (!isFinishing() && !isDestroyed()) chooseDevice(); });
+        }
         if (isHudMode()) {
             View list = findViewById(R.id.settings_list);
             if (list != null) {
@@ -121,7 +187,8 @@ public class SettingsActivity extends Activity {
 
     private boolean isLightSurface() {
         if (isHudMode()) return false;
-        return AppPrefs.settingsDayMode(this) || AppPrefs.uiStyle(this) == AppPrefs.STYLE_SUPREME;
+        int style = NeoStyle.current(this);
+        return NeoStyle.light(style) || (!StyleChoice.glass(style) && AppPrefs.settingsDayMode(this));
     }
 
     private void applyPhoneWindowChrome() {
@@ -129,7 +196,8 @@ public class SettingsActivity extends Activity {
             return;
         }
         boolean light = isLightSurface();
-        int barCol = light ? 0xFFF4F3EE : 0xFF000000;
+        int style = NeoStyle.current(this);
+        int barCol = !isHudMode() && StyleChoice.glass(style) ? NeoStyle.pageBg(style) : light ? 0xFFF4F3EE : 0xFF000000;
         getWindow().setStatusBarColor(barCol);
         getWindow().setNavigationBarColor(barCol);
         View decor = getWindow().getDecorView();
@@ -155,7 +223,8 @@ public class SettingsActivity extends Activity {
         }
         final int baseTop = list.getPaddingTop();
         final int baseBot = list.getPaddingBottom();
-        final int phoneSide = Math.round(24f * getResources().getDisplayMetrics().density);
+        float sides = AppPrefs.uiStyle(this)==StyleChoice.GLASS ? DeviceForm.isWatch(this,formOverride) ? 12f : 16f : 24f;
+        final int phoneSide = Math.round(sides * getResources().getDisplayMetrics().density);
         final int maxColPx = DeviceForm.isWatch(this, formOverride) ? 0 : DeviceForm.phoneColumnWidthPx(this);
         final int[] lastInsets = new int[4];
         final Runnable syncPadding = new Runnable() {
@@ -206,26 +275,86 @@ public class SettingsActivity extends Activity {
         root.requestApplyInsets();
     }
 
+    @Override protected void onSaveInstanceState(Bundle out) {
+        out.putBoolean("overlay", awaitingOverlay);
+        super.onSaveInstanceState(out);
+    }
+
+    private void toggleConnectionCard() {
+        ConnectionPopup.closePreview(this);
+        if (android.provider.Settings.canDrawOverlays(this)) {
+            boolean enable = !AppPrefs.connectionCard(this);
+            AppPrefs.setConnectionCard(this, enable);
+            if (!enable) ConnectionPopup.disconnected(null);
+            refreshChoices();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle(R.string.card_title).setMessage(R.string.card_permission)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                    try {
+                        awaitingOverlay = true;
+                        startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                android.net.Uri.parse("package:" + getPackageName())));
+                    } catch (RuntimeException unavailable) {
+                        awaitingOverlay = false;
+                        android.widget.Toast.makeText(this, R.string.card_unavailable, android.widget.Toast.LENGTH_LONG).show();
+                    }
+                }).show();
+    }
+
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
+        if (awaitingOverlay) {
+            awaitingOverlay = false;
+            AppPrefs.setConnectionCard(this, android.provider.Settings.canDrawOverlays(this));
+        }
         refreshChoices();
+        if (glassBackdrop != null) glassBackdrop.active(hasWindowFocus());
         if (scroll != null) scroll.setActive(true);
         if (indicator != null && DeviceForm.isWatch(this, AppPrefs.hostFormOverride(this))) indicator.setActive(true);
     }
 
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (glassBackdrop != null) glassBackdrop.active(resumed && hasFocus);
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (glassBackdrop != null) glassBackdrop.trimMemory(level);
+    }
+
     @Override protected void onPause() {
+        resumed = false;
+        if (glassBackdrop != null) glassBackdrop.active(false);
         super.onPause();
+        PhoneWidgetStore.changed(this);
+        ConnectionPopup.closePreview(this);
         if (scroll != null) scroll.setActive(false);
         if (indicator != null && DeviceForm.isWatch(this, AppPrefs.hostFormOverride(this))) indicator.setActive(false);
+    }
+
+    private void bindGlassMode(int id, int mode) {
+        findViewById(id).setOnClickListener(v -> {
+            if (mode == AppPrefs.glassAppearance(this)) return;
+            if (mode == AppPrefs.GLASS_DIVE && !NeoStyle.canDive(this)) return;
+            AppPrefs.setGlassAppearance(this,mode);
+            TileStore.push(this);
+            recreate();
+        });
     }
 
     private void bindStyle(int id, final int style, final boolean tile) {
         findViewById(id).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View view) {
+                boolean leaveGlass = !tile && AppPrefs.uiStyle(SettingsActivity.this) == StyleChoice.GLASS;
                 if (tile) AppPrefs.setTileStyle(SettingsActivity.this, style);
                 else AppPrefs.setUiStyle(SettingsActivity.this, style);
-                refreshChoices();
                 TileStore.push(SettingsActivity.this);
+                if (leaveGlass) recreate();
+                else refreshChoices();
             }
         });
     }
@@ -284,22 +413,59 @@ public class SettingsActivity extends Activity {
                 if (AppPrefs.hostFormOverride(SettingsActivity.this) == form) return;
                 AppPrefs.setHostFormOverride(SettingsActivity.this, form);
                 ControlHub.get(SettingsActivity.this).connectionModeChanged();
-                refreshChoices();
+                // Glass reflows the hierarchy for round screens. Rebuild on form changes
+                // so the old stack and window chrome cannot leak into phone or HUD mode.
+                if (AppPrefs.uiStyle(SettingsActivity.this) == StyleChoice.GLASS) recreate();
+                else refreshChoices();
             }
         });
     }
 
     private void refreshChoices() {
         boolean hud = isHudMode();
-        boolean day = !hud && AppPrefs.settingsDayMode(this);
-        int style = hud ? AppPrefs.STYLE_NEO_NEW : AppPrefs.uiStyle(this);
+        int choice = AppPrefs.uiStyle(this);
+        int style = hud ? AppPrefs.STYLE_NEO_NEW : NeoStyle.current(this);
+        boolean glass = StyleChoice.glass(style);
+        boolean day = !hud && (glass ? NeoStyle.light(style) : AppPrefs.settingsDayMode(this));
         int tile = AppPrefs.tileStyleChoice(this);
+        boolean glassOptions = glass || (!hud && tile == StyleChoice.GLASS);
+        findViewById(R.id.traditional_options).setVisibility(glass ? View.GONE : View.VISIBLE);
+        findViewById(R.id.glass_options).setVisibility(glassOptions ? View.VISIBLE : View.GONE);
         applySettingsTheme(day, style);
+        boolean glassSelected = choice == StyleChoice.GLASS;
+        setChoice(R.id.style_mode_classic, !glassSelected, day, style);
+        setChoice(R.id.style_mode_glass, glassSelected, day, style);
+        setChoice(R.id.tile_glass, tile == StyleChoice.GLASS, day, style);
+        if (glassOptions) {
+            boolean dive = glass && NeoStyle.canDive(this);
+            int mode = GlassOptions.appearance(AppPrefs.glassAppearance(this), dive);
+            findViewById(R.id.glass_dive).setVisibility(dive ? View.VISIBLE : View.GONE);
+            setChoice(R.id.glass_dive, mode == AppPrefs.GLASS_DIVE, day, style);
+            // The watch tile can use glass independently of the main screen.
+            findViewById(R.id.glass_materials).setVisibility(View.VISIBLE);
+            int material = AppPrefs.glassMaterial(this);
+            for (int i = 0; i < MATERIAL_IDS.length; i++)
+                setChoice(MATERIAL_IDS[i], material == i, day, style);
+            setChoice(R.id.glass_auto, mode==AppPrefs.GLASS_AUTO, day, style);
+            setChoice(R.id.glass_day, mode==AppPrefs.GLASS_DAY, day, style);
+            setChoice(R.id.glass_night, mode==AppPrefs.GLASS_NIGHT, day, style);
+            TextView hint = findViewById(R.id.glass_auto_hint);
+            hint.setVisibility(mode==AppPrefs.GLASS_AUTO ? View.VISIBLE : View.GONE);
+            hint.setTextColor(isLightSurface() ? 0xFF42546A : NeoStyle.textDim(style));
+            int switchTextCol = isLightSurface() ? 0xFF101F36 : NeoStyle.textPrimary(style);
+            android.widget.Switch opaque = findViewById(R.id.glass_opaque);
+            opaque.setChecked(AppPrefs.glassOpaque(this));
+            opaque.setTextColor(switchTextCol);
+            android.widget.Switch still = findViewById(R.id.glass_still);
+            still.setChecked(AppPrefs.glassStill(this));
+            still.setTextColor(switchTextCol);
+            still.setVisibility(glass ? View.VISIBLE : View.GONE);
+        }
         setChoice(R.id.theme_night, !day, day, style);
         setChoice(R.id.theme_day, day, day, style);
         for (int i = 0; i < UI_IDS.length; i++) {
-            setChoice(UI_IDS[i], AppPrefs.uiStyle(this) == i + StyleChoice.SUPREME, day, style);
-            setChoice(TILE_IDS[i], tile == i + StyleChoice.SUPREME, day, style);
+            setChoice(UI_IDS[i], choice == STYLES[i], day, style);
+            setChoice(TILE_IDS[i], tile == STYLES[i], day, style);
         }
         setChoice(R.id.tile_follow, tile == AppPrefs.STYLE_FOLLOW, day, style);
         String language = AppPrefs.langChoice(this);
@@ -314,6 +480,14 @@ public class SettingsActivity extends Activity {
         View phoneConnCard = findViewById(R.id.phone_conn_card);
         if (phoneConnCard != null) {
             phoneConnCard.setVisibility(DeviceForm.isPhone(this, formOverride) ? View.VISIBLE : View.GONE);
+        }
+        boolean phone = DeviceForm.isPhone(this) && DeviceForm.isPhone(this, formOverride);
+        findViewById(R.id.connection_card_settings).setVisibility(phone ? View.VISIBLE : View.GONE);
+        if (phone) {
+            boolean enabled = AppPrefs.connectionCard(this) && android.provider.Settings.canDrawOverlays(this);
+            ((TextView) findViewById(R.id.card_enable)).setText(enabled ? R.string.card_disable : R.string.card_enable);
+            setChoice(R.id.card_enable, enabled, day, style);
+            setChoice(R.id.card_preview, false, day, style);
         }
         boolean burstMode = AppPrefs.phoneBurstMode(this);
         setChoice(R.id.conn_mode_burst, burstMode, day, style);
@@ -342,8 +516,16 @@ public class SettingsActivity extends Activity {
         setChoice(R.id.dev_options_entry,
                 AppPrefs.meshMode(this) != LocalMeshManager.MODE_OFF || AppPrefs.localIntentBridge(this),
                 day, style);
+        TextView eggSummary = findViewById(R.id.easter_egg_summary);
+        boolean eggOn = AppPrefs.glassOverexpose(this);
+        if (eggSummary != null) {
+            boolean light = day || style == AppPrefs.STYLE_SUPREME;
+            eggSummary.setTextColor(light ? 0xFF5A606B : NeoStyle.textDim(style));
+            eggSummary.setText(eggOn ? R.string.easter_egg_summary_on : R.string.easter_egg_summary_off);
+        }
+        setChoice(R.id.easter_egg_entry, eggOn, day, style);
 
-        boolean volume = AppPrefs.showVolume(this);
+        boolean volume = AppPrefs.showVolumeForStyle(this, style);
         setChoice(R.id.volume_choice, volume, day, style);
         setChoice(R.id.settings_eq, false, day, style);
         setChoice(R.id.settings_lab, false, day, style);
@@ -484,6 +666,12 @@ public class SettingsActivity extends Activity {
     private void applySettingsTheme(boolean day, int style) {
         applyPhoneWindowChrome();
         boolean light = day || style == AppPrefs.STYLE_SUPREME;
+        if (StyleChoice.glass(style)) {
+            if (style != appliedGlass) glassBackdrop = GlassSettings.apply(this, style, false);
+            appliedGlass = style;
+            return;
+        }
+        glassBackdrop = null;
         View root = findViewById(R.id.settings_root);
         if (root != null) {
             root.setBackgroundColor(light ? 0xFFF4F3EE : 0xFF000000);
@@ -516,6 +704,11 @@ public class SettingsActivity extends Activity {
                 }
             }
         }
+        View paletteBox = findViewById(R.id.settings_palette);
+        if (paletteBox instanceof LinearLayout && ((LinearLayout) paletteBox).getChildCount() > 0) {
+            View cap = ((LinearLayout) paletteBox).getChildAt(0);
+            if (cap instanceof TextView) ((TextView) cap).setTextColor(captionColor);
+        }
     }
 
     private void setChoice(int id, boolean selected, boolean day, int style) {
@@ -524,7 +717,7 @@ public class SettingsActivity extends Activity {
         if (style == AppPrefs.STYLE_SUPREME) {
             chip.setBackgroundResource(selected ? R.drawable.bg_sup_chip_sel : R.drawable.bg_sup_chip);
             chip.setTextColor(selected ? 0xFFFFFFFF : 0xFF101316);
-        } else if (day) {
+        } else if (day && !StyleChoice.glass(style)) {
             chip.setBackgroundResource(selected ? R.drawable.bg_set_choice_on_day : R.drawable.bg_set_choice_day);
             chip.setTextColor(selected ? 0xFFFFFFFF : 0xFF111317);
         } else {

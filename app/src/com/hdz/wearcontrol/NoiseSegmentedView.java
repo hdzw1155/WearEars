@@ -30,6 +30,10 @@ public class NoiseSegmentedView extends View {
             TwsClient.MODE_OFF, TwsClient.MODE_TRANS, TwsClient.MODE_ANC};
     private int[] visibleModes = MODES;
     private int noiseCaps;
+    private static final int[] PRESSED = {android.R.attr.state_pressed};
+    private static final int[] REST = {};
+    private boolean glass, still, glassActive, panelActive, screenOn = true;
+    private GlassSurface slider;
 
     /** 槽/滑块/未选中文字, 两套界面用 setPalette 切换 */
     private int colorTrough = 0xFF1E1E21;
@@ -56,6 +60,7 @@ public class NoiseSegmentedView extends View {
     private final RectF pillRect = new RectF();
     private final Drawable[] icons = new Drawable[3];
     private final String[] labels = new String[3];
+    private final float[] textSizes = new float[3], textX = new float[3], baselines = new float[3];
 
     private float density;
     private float textSizePx;
@@ -88,6 +93,10 @@ public class NoiseSegmentedView extends View {
         @Override
         public void doFrame(long frameTimeNanos) {
             framePosted = false;
+            if (!canAnimate()) {
+                settle();
+                return;
+            }
             double dt = lastFrameNanos == 0 ? 1.0 / 60.0
                     : Math.min(1.0 / 30.0, (frameTimeNanos - lastFrameNanos) / 1e9);
             lastFrameNanos = frameTimeNanos;
@@ -139,6 +148,8 @@ public class NoiseSegmentedView extends View {
         labels[TwsClient.MODE_TRANS] = context.getString(R.string.tile_mode_trans);
         labels[TwsClient.MODE_ANC] = context.getString(R.string.tile_mode_anc);
         paint.setTextSize(textSizePx);
+        for (Drawable icon : icons) if (icon != null) icon.mutate();
+        tintIcons();
         setClickable(true);
     }
 
@@ -147,6 +158,7 @@ public class NoiseSegmentedView extends View {
         colorTrough = trough;
         colorPill = pill;
         colorIdle = idle;
+        tintIcons();
         invalidate();
     }
 
@@ -158,6 +170,7 @@ public class NoiseSegmentedView extends View {
     /** 新系列: 选中段文字色(白滑块需要黑字) */
     public void setSelectedTextColor(int color) {
         colorSelected = color;
+        tintIcons();
         invalidate();
     }
 
@@ -166,6 +179,18 @@ public class NoiseSegmentedView extends View {
         colorTroughStroke = color;
         troughStrokeDp = Math.max(0f, widthDp);
         invalidate();
+    }
+
+    void glass(int style, boolean reduceMotion) {
+        slider = new GlassSurface(getContext(),style,GlassSurface.PRIMARY);
+        slider.attachHost(this, 0f, 0f);
+        glass = true;
+        still = reduceMotion;
+        textSizePx = 11.5f * getResources().getDisplayMetrics().scaledDensity;
+        pillInsetPx = 3 * density;
+        iconPx = 17 * density;
+        iconGapPx = 4 * density;
+        layoutItems();
     }
 
     public void setOnModeChangeListener(OnModeChangeListener l) {
@@ -178,7 +203,8 @@ public class NoiseSegmentedView extends View {
         if (noiseCaps == subset) return;
         noiseCaps = subset;
         visibleModes = Controls.visibleNoiseModes(caps, MODES);
-        dragging = tracking = false;
+        releaseTouch();
+        layoutItems();
         stopSpring();
         pillVelocity = 0;
         pillCenter = targetCenter();
@@ -188,7 +214,10 @@ public class NoiseSegmentedView extends View {
     public void setMode(int newMode, boolean animate) {
         int index = indexOfMode(newMode);
         if (index < 0) {
+            if (mode == -1 && !tracking && !dragging && !framePosted) return;
             mode = -1;
+            releaseTouch();
+            tintIcons();
             stopSpring();
             pillVelocity = 0;
             invalidate();
@@ -199,6 +228,11 @@ public class NoiseSegmentedView extends View {
             return;
         }
         mode = newMode;
+        tintIcons();
+        if (dragging) {
+            invalidate();
+            return;
+        }
         if (!animate || getWidth() == 0) {
             stopSpring();
             pillVelocity = 0;
@@ -222,7 +256,70 @@ public class NoiseSegmentedView extends View {
         lastFrameNanos = 0;
     }
 
+    void setPanelActive(boolean active) {
+        panelActive = active;
+        if (!active) settle();
+    }
+
+    void glassActive(boolean active) {
+        glassActive = active;
+        if (glass && !active) settle();
+    }
+
+    @Override public void setEnabled(boolean enabled) {
+        super.setEnabled(enabled);
+        if (!enabled && (tracking || dragging)) settle();
+    }
+
+    private void releaseTouch() {
+        if (dragging && getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+        dragging = tracking = false;
+        if (slider != null) slider.setState(REST);
+    }
+
+    private void settle() {
+        stopSpring();
+        releaseTouch();
+        pillVelocity = 0;
+        pillCenter = targetCenter();
+        invalidate();
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        screenOn = GlassBackdropView.isScreenOn(this);
+    }
+
+    @Override public void onVisibilityAggregated(boolean visible) {
+        super.onVisibilityAggregated(visible);
+        if (!visible) settle();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (!focused) settle();
+    }
+
+    @Override public void onScreenStateChanged(int state) {
+        super.onScreenStateChanged(state);
+        screenOn = state == SCREEN_STATE_ON;
+        if (!screenOn) settle();
+    }
+
+    private boolean canAnimate() {
+        return !still && panelActive && (!glass || glassActive) && screenOn && hasWindowFocus()
+                && isShown() && isAttachedToWindow() && getWindowVisibility() == VISIBLE
+                && android.animation.ValueAnimator.areAnimatorsEnabled();
+    }
+
     private void startSpring() {
+        if (!canAnimate() || (pillCenter == targetCenter() && pillVelocity == 0)) {
+            stopSpring();
+            pillCenter = targetCenter();
+            pillVelocity = 0;
+            invalidate();
+            return;
+        }
         if (framePosted) {
             return;
         }
@@ -287,7 +384,7 @@ public class NoiseSegmentedView extends View {
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         troughRect.set(0, 0, w, h);
-        pillHeightPx = h - 2 * pillInsetPx;
+        layoutItems();
         if (framePosted) {
             return;
         }
@@ -322,37 +419,70 @@ public class NoiseSegmentedView extends View {
         if ((selected >= 0 || dragging) && pillW > 0) {
             float left = clampPillCenter(pillCenter) - pillW / 2f;
             pillRect.set(left, pillInsetPx, left + pillW, getHeight() - pillInsetPx);
-            paint.setColor(colorPill);
-            canvas.drawRoundRect(pillRect, pillRadius, pillRadius, paint);
+            if (glass) {
+                slider.offset(left, pillInsetPx);
+                canvas.save();
+                canvas.translate(left, pillInsetPx);
+                slider.draw(canvas);
+                canvas.restore();
+            } else {
+                paint.setColor(colorPill);
+                canvas.drawRoundRect(pillRect, pillRadius, pillRadius, paint);
+            }
         }
 
+        for (int item : visibleModes) {
+            paint.setTextSize(textSizes[item]);
+            paint.setColor(item == mode ? colorSelected : colorIdle);
+            if (icons[item] != null) icons[item].draw(canvas);
+            canvas.drawText(labels[item],textX[item],baselines[item],paint);
+        }
+    }
+
+    private void tintIcons() {
+        for (int item : MODES) {
+            if (icons[item] != null) icons[item].setTint(item == mode ? colorSelected : colorIdle);
+        }
+    }
+
+    private void layoutItems() {
+        if (getWidth() <= 0 || getHeight() <= 0) return;
+        pillHeightPx = getHeight() - 2 * pillInsetPx;
+        if (slider != null) slider.setBounds(0,0,Math.round(segmentWidth() - 2*pillInsetPx),Math.round(pillHeightPx));
         float segW = segmentWidth();
         for (int i = 0; i < visibleModes.length; i++) {
             int item = visibleModes[i];
-            boolean sel = i == selected;
-            int color = sel ? colorSelected : colorIdle;
             paint.setTextSize(textSizePx);
-            paint.setColor(color);
             float labelW = paint.measureText(labels[item]);
+            boolean stacked = glass;
+            if (stacked && labelW > segW - 6*density) {
+                paint.setTextSize(textSizePx * Math.max(1,segW - 6*density) / labelW);
+                labelW = paint.measureText(labels[item]);
+            }
             float contentW = iconPx + iconGapPx + labelW;
             float startX = segW * i + (segW - contentW) / 2f;
             float iconTop = (getHeight() - iconPx) / 2f;
+            if (stacked) {
+                startX = segW*i + (segW-iconPx)/2;
+                iconTop = getHeight()*.30f - iconPx/2;
+            }
             Drawable icon = icons[item];
             if (icon != null) {
-                icon.setTint(color);
                 icon.setBounds((int) startX, (int) iconTop,
                         (int) (startX + iconPx), (int) (iconTop + iconPx));
-                icon.draw(canvas);
             }
-            Paint.FontMetrics fm = paint.getFontMetrics();
-            float baseline = getHeight() / 2f - (fm.ascent + fm.descent) / 2f;
-            canvas.drawText(labels[item], startX + iconPx + iconGapPx, baseline, paint);
+            textSizes[item] = paint.getTextSize();
+            baselines[item] = getHeight() * (stacked ? .73f : .5f) - (paint.ascent() + paint.descent()) / 2f;
+            textX[item] = stacked ? segW*i + (segW-labelW)/2 : startX+iconPx+iconGapPx;
         }
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (!isEnabled()) return false;
+        if (!isEnabled() || !panelActive || !screenOn) {
+            if (tracking || dragging) settle();
+            return false;
+        }
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 stopSpring();
@@ -370,6 +500,7 @@ public class NoiseSegmentedView extends View {
                 if (tracking && !dragging) {
                     if (Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy)) {
                         dragging = true;
+                        if (slider != null) slider.setState(PRESSED);
                         draggingCenter = clampPillCenter(centerOf(indexAt(downX)));
                         pillCenter = draggingCenter;
                         if (getParent() != null) {
@@ -395,15 +526,12 @@ public class NoiseSegmentedView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_UP:
-                if (getParent() != null) {
-                    getParent().requestDisallowInterceptTouchEvent(false);
-                }
                 if (!tracking && !dragging) return false;
                 int index = indexAt(event.getX());
                 int newMode = visibleModes[index];
                 boolean changed = newMode != mode;
-                dragging = false;
-                tracking = false;
+                releaseTouch();
+                // Only setMode from the panel can select a mode, including its pending state.
                 if (changed) {
                     performHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE);
                     if (listener != null) {
@@ -415,11 +543,7 @@ public class NoiseSegmentedView extends View {
                 return true;
             case MotionEvent.ACTION_POINTER_DOWN:
             case MotionEvent.ACTION_CANCEL:
-                if (getParent() != null) {
-                    getParent().requestDisallowInterceptTouchEvent(false);
-                }
-                dragging = false;
-                tracking = false;
+                releaseTouch();
                 resetSpringIfNeeded();
                 invalidate();
                 return true;
@@ -439,7 +563,7 @@ public class NoiseSegmentedView extends View {
 
     @Override
     protected void onDetachedFromWindow() {
+        settle();
         super.onDetachedFromWindow();
-        stopSpring();
     }
 }

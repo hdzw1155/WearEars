@@ -129,6 +129,15 @@ final class RfcommLink implements AutoCloseable {
             } catch (IOException | RuntimeException failure) { lost(failure.toString()); }
         })) lost("RFCOMM writer unavailable");
     }
+    /** Session actor only. Give a final stop command a bounded chance to reach the old peer. */
+    void drainBeforeClose() {
+        if (closed || failed.get() || output == null) return;
+        java.util.concurrent.CountDownLatch drained = new java.util.concurrent.CountDownLatch(1);
+        if (!writer.post(drained::countDown)) return;
+        try { drained.await(160, java.util.concurrent.TimeUnit.MILLISECONDS); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+
     private void lost(String reason) {
         if (closed || !failed.compareAndSet(false, true)) return;
         writer.stop();

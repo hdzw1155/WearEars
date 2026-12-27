@@ -69,6 +69,8 @@ public class DeveloperSettingsActivity extends Activity {
             finish();
             return;
         }
+        if (AppPrefs.uiStyle(this) == StyleChoice.GLASS && !DeviceForm.isHud(this,AppPrefs.hostFormOverride(this)))
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         setContentView(R.layout.activity_developer_settings);
         applyPhoneWindowChrome();
         scroll = (AppScrollView) findViewById(R.id.dev_settings_scroll);
@@ -179,8 +181,11 @@ public class DeveloperSettingsActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (isFinishing()) return;
+        resumed = true;
         LocalMeshManager.get(this).syncFirewallFromPrefs(this);
         refreshChoices();
+        if (glassBackdrop != null) glassBackdrop.active(hasWindowFocus());
         if (scroll != null) scroll.setActive(true);
         if (indicator != null && DeviceForm.isWatch(this, AppPrefs.hostFormOverride(this))) {
             indicator.setActive(true);
@@ -192,6 +197,8 @@ public class DeveloperSettingsActivity extends Activity {
 
     @Override
     protected void onPause() {
+        resumed = false;
+        if (glassBackdrop != null) glassBackdrop.active(false);
         super.onPause();
         stopMeshScan();
         if (meshDialog != null && meshDialog.isShowing() && meshScanStatus != null) {
@@ -236,7 +243,8 @@ public class DeveloperSettingsActivity extends Activity {
 
     private boolean isLightSurface() {
         if (isHudMode()) return false;
-        return AppPrefs.settingsDayMode(this) || AppPrefs.uiStyle(this) == AppPrefs.STYLE_SUPREME;
+        int style = NeoStyle.current(this);
+        return NeoStyle.light(style) || (!StyleChoice.glass(style) && AppPrefs.settingsDayMode(this));
     }
 
     private void applyPhoneWindowChrome() {
@@ -244,7 +252,8 @@ public class DeveloperSettingsActivity extends Activity {
             return;
         }
         boolean light = isLightSurface();
-        int barCol = light ? 0xFFF4F3EE : 0xFF000000;
+        int style = NeoStyle.current(this);
+        int barCol = !isHudMode() && StyleChoice.glass(style) ? NeoStyle.pageBg(style) : light ? 0xFFF4F3EE : 0xFF000000;
         getWindow().setStatusBarColor(barCol);
         getWindow().setNavigationBarColor(barCol);
         View decor = getWindow().getDecorView();
@@ -270,7 +279,8 @@ public class DeveloperSettingsActivity extends Activity {
         }
         final int baseTop = list.getPaddingTop();
         final int baseBot = list.getPaddingBottom();
-        final int phoneSide = Math.round(24f * getResources().getDisplayMetrics().density);
+        float sides = AppPrefs.uiStyle(this)==StyleChoice.GLASS ? DeviceForm.isWatch(this,formOverride) ? 12f : 16f : 24f;
+        final int phoneSide = Math.round(sides * getResources().getDisplayMetrics().density);
         final int maxColPx = DeviceForm.isWatch(this, formOverride) ? 0 : DeviceForm.phoneColumnWidthPx(this);
         final int[] lastInsets = new int[4];
         final Runnable syncPadding = new Runnable() {
@@ -850,8 +860,8 @@ public class DeveloperSettingsActivity extends Activity {
 
     private void refreshChoices() {
         boolean hud = isHudMode();
-        boolean day = !hud && AppPrefs.settingsDayMode(this);
-        int style = hud ? AppPrefs.STYLE_NEO_NEW : AppPrefs.uiStyle(this);
+        int style = hud ? AppPrefs.STYLE_NEO_NEW : NeoStyle.current(this);
+        boolean day = !hud && (StyleChoice.glass(style) ? NeoStyle.light(style) : AppPrefs.settingsDayMode(this));
         boolean light = day || style == AppPrefs.STYLE_SUPREME;
         applyTheme(day, style);
 
@@ -951,9 +961,28 @@ public class DeveloperSettingsActivity extends Activity {
         }
     }
 
+    private int appliedGlass = -1;
+    private GlassBackdropView glassBackdrop;
+    private boolean resumed;
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (glassBackdrop != null) glassBackdrop.active(resumed && focused);
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (glassBackdrop != null) glassBackdrop.trimMemory(level);
+    }
+
     private void applyTheme(boolean day, int style) {
         applyPhoneWindowChrome();
         boolean light = day || style == AppPrefs.STYLE_SUPREME;
+        if (StyleChoice.glass(style)) {
+            if (style != appliedGlass) glassBackdrop = GlassSettings.apply(this,style,true);
+            appliedGlass = style;
+            return;
+        }
         View root = findViewById(R.id.dev_settings_root);
         if (root != null) {
             root.setBackgroundColor(light ? 0xFFF4F3EE : 0xFF000000);
@@ -994,7 +1023,7 @@ public class DeveloperSettingsActivity extends Activity {
         if (style == AppPrefs.STYLE_SUPREME) {
             chip.setBackgroundResource(selected ? R.drawable.bg_sup_chip_sel : R.drawable.bg_sup_chip);
             chip.setTextColor(selected ? 0xFFFFFFFF : 0xFF101316);
-        } else if (day) {
+        } else if (day && !StyleChoice.glass(style)) {
             chip.setBackgroundResource(selected ? R.drawable.bg_set_choice_on_day : R.drawable.bg_set_choice_day);
             chip.setTextColor(selected ? 0xFFFFFFFF : 0xFF111317);
         } else {

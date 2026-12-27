@@ -3,7 +3,6 @@ package com.hdz.wearcontrol;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 
 /** RoseLink 普通 RS / V2 帧；型号先选协议，禁止用超时猜另一帧族。 */
 final class RoseProtocol {
@@ -35,7 +34,7 @@ final class RoseProtocol {
     }
 
     private static String normalize(String name) {
-        String n = name == null ? "" : name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        String n = name == null ? "" : ModelName.ascii(name);
         if (n.startsWith("roseselsa")) return n.substring(9);
         if (n.startsWith("rose")) return n.substring(4);
         if (n.startsWith("ruoshui")) return n.substring(7);

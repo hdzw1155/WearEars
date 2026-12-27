@@ -1,6 +1,9 @@
 package com.hdz.wearcontrol.desktop;
 
+import javax.swing.AbstractButton;
 import javax.swing.ButtonGroup;
+import javax.swing.JCheckBox;
+import javax.swing.JToggleButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
@@ -29,6 +32,7 @@ final class DesktopThemePicker {
         grid.getAccessibleContext().setAccessibleName(ui.t("外观风格", "Appearance"));
         ButtonGroup group = new ButtonGroup();
         for (DesktopTheme theme : DesktopTheme.values()) {
+            if (theme.glass()) continue;
             Swatch swatch = new Swatch(ui.t(theme.zh, theme.en), theme);
             group.add(swatch);
             swatch.setSelected(theme == ui.theme);
@@ -46,6 +50,72 @@ final class DesktopThemePicker {
             grid.add(swatch);
         }
         return grid;
+    }
+
+    static JComponent glassOptions(DesktopUi ui, DesktopPrefs prefs, Runnable apply) {
+        DesktopUi.Stack options = ui.stack(6);
+        JToggleButton glass = new JToggleButton(ui.t("玻璃", "Glass"), ui.theme.glass()) {
+            @Override protected void paintComponent(Graphics graphics) {
+                Graphics2D g = DesktopUi.graphics(graphics);
+                try {
+                    DesktopTheme tone = prefs.glassNight() ? DesktopTheme.GLASS_NIGHT : DesktopTheme.GLASS;
+                    int w = getWidth(), h = getHeight(), y = h / 2;
+                    g.clip(DesktopUi.rounded(0, 0, w, h, 15));
+                    g.setColor(tone.page);
+                    g.fillRect(0, 0, w, h);
+                    if (!prefs.glassSolid()) DesktopGlass.backdrop(g, tone, w, h);
+                    DesktopGlass.mark(g, tone, 15, y);
+                    DesktopUi.drawText(g, getText(), DesktopTheme.font(Font.BOLD, 15), tone.text,
+                            49, 0, w - 124, h, -1);
+                    g.setColor(isSelected() ? tone.pill : new Color(0x64758B));
+                    g.fill(DesktopUi.rounded(w - 60, y - 13, 46, 26, 13));
+                    g.setColor(Color.WHITE);
+                    g.fillOval(isSelected() ? w - 37 : w - 57, y - 10, 20, 20);
+                    if (isFocusOwner() || getModel().isRollover()) {
+                        g.setStroke(new BasicStroke(2));
+                        g.setColor(tone.accent);
+                        g.draw(DesktopUi.rounded(1, 1, w - 2, h - 2, 14));
+                    }
+                } finally { g.dispose(); }
+            }
+        };
+        glass.setPreferredSize(new Dimension(182, 54));
+        glass.setRolloverEnabled(true);
+        glass.setOpaque(false);
+        glass.setBorderPainted(false);
+        glass.setContentAreaFilled(false);
+        glass.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        bind(glass, "glass", prefs::setGlass, apply);
+        options.add(glass);
+        if (ui.theme.glass()) {
+            JCheckBox night = ui.check(ui.t("深色玻璃", "Dark glass"), ui.theme.night());
+            JCheckBox solid = ui.check(ui.t("减少透明效果", "Reduce transparency"), ui.solid);
+            JCheckBox still = ui.check(ui.t("减少动态效果", "Reduce motion"), ui.still);
+            bind(night, "night", prefs::setGlassNight, apply);
+            bind(solid, "solid", prefs::setGlassSolid, apply);
+            bind(still, "still", prefs::setGlassStill, apply);
+            options.add(ui.row(night, solid, still));
+        }
+        return options;
+    }
+
+    private static void bind(AbstractButton button, String key, Consumer<Boolean> set, Runnable apply) {
+        button.setName("appearance." + key);
+        button.addActionListener(event -> {
+            JRootPane root = button.getRootPane();
+            boolean focused = button.isFocusOwner();
+            set.accept(button.isSelected());
+            apply.run();
+            if (focused && root != null) SwingUtilities.invokeLater(() -> focusOption(root, button.getName()));
+        });
+    }
+
+    private static boolean focusOption(Container parent, String key) {
+        for (Component child : parent.getComponents()) {
+            if (key.equals(child.getName())) return child.requestFocusInWindow();
+            if (child instanceof Container && focusOption((Container) child, key)) return true;
+        }
+        return false;
     }
 
     private static boolean focusSelected(Container parent, DesktopTheme theme) {

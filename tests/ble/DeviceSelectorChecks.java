@@ -34,6 +34,12 @@ public final class DeviceSelectorChecks {
         adapter.proxies.put(BluetoothProfile.A2DP, music);
         BluetoothDevice watch = new BluetoothDevice("11:22:33:44:55:66", "Galaxy Watch7");
         watch.deviceClass = new BluetoothClass(0x0704);
+        if (DeviceSelector.connectionCardTarget(watch)) throw new AssertionError("No watch popups");
+        BluetoothDevice qcy = new BluetoothDevice("AA:BB:CC:DD:EE:10", "QCY MeloBuds N65");
+        if (!DeviceSelector.connectionCardTarget(qcy)) throw new AssertionError("Recognise model without class");
+        BluetoothDevice generic = new BluetoothDevice("AA:BB:CC:DD:EE:11", "Studio pair");
+        generic.deviceClass = new BluetoothClass(0x0418);
+        if (!DeviceSelector.connectionCardTarget(generic)) throw new AssertionError("Generic headphones");
         adapter.bonded.add(watch);
         calls.connected.add(watch);
         expect(ctx, "", null);
